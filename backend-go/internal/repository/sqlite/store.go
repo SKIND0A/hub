@@ -1,0 +1,379 @@
+package sqlite
+
+import (
+	"context"
+	"crypto/rand"
+	"database/sql"
+	"encoding/hex"
+	"os"
+	"path/filepath"
+	"strings"
+
+	"github.com/SKIND0A/content_hub/backend-go/internal/domain"
+	"golang.org/x/crypto/bcrypt"
+	_ "modernc.org/sqlite"
+)
+
+type Store struct {
+	db *sql.DB
+}
+
+func Open(databaseURL string, defaultSeedPassword string) (*Store, error) {
+	path := strings.TrimSpace(databaseURL)
+	if path == "" {
+		path = "./data/sqlite.db"
+	}
+	path = strings.TrimPrefix(path, "file:")
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		return nil, err
+	}
+
+	db, err := sql.Open("sqlite", path+"?_pragma=foreign_keys(1)&_pragma=journal_mode(WAL)")
+	if err != nil {
+		return nil, err
+	}
+
+	store := &Store{db: db}
+	if err := store.migrate(); err != nil {
+		_ = db.Close()
+		return nil, err
+	}
+	if err := store.seedIfEmpty(defaultSeedPassword); err != nil {
+		_ = db.Close()
+		return nil, err
+	}
+	return store, nil
+}
+
+func (s *Store) Close() error {
+	return s.db.Close()
+}
+
+func (s *Store) migrate() error {
+	schema := `
+	CREATE TABLE IF NOT EXISTS users (
+		id TEXT PRIMARY KEY,
+		username TEXT NOT NULL UNIQUE,
+		display_name TEXT NOT NULL,
+		password_hash TEXT NOT NULL,
+		icon_type TEXT NOT NULL,
+		accent_color TEXT NOT NULL,
+		created_at TEXT NOT NULL DEFAULT (datetime('now'))
+	);
+
+	CREATE TABLE IF NOT EXISTS media_items (
+		id TEXT PRIMARY KEY,
+		category TEXT NOT NULL,
+		title TEXT NOT NULL,
+		original_title TEXT,
+		is_group INTEGER NOT NULL DEFAULT 0,
+		parent_id TEXT REFERENCES media_items(id) ON DELETE CASCADE,
+		part_order INTEGER,
+		external_id TEXT,
+		external_url TEXT,
+		poster_url TEXT,
+		poster_theme TEXT NOT NULL DEFAULT 'space',
+		release_year INTEGER,
+		genres TEXT NOT NULL DEFAULT '',
+		created_at TEXT NOT NULL DEFAULT (datetime('now'))
+	);
+
+	CREATE INDEX IF NOT EXISTS idx_media_items_category ON media_items(category);
+	CREATE INDEX IF NOT EXISTS idx_media_items_parent ON media_items(parent_id);
+
+	CREATE TABLE IF NOT EXISTS user_statuses (
+		id TEXT PRIMARY KEY,
+		user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+		media_item_id TEXT NOT NULL REFERENCES media_items(id) ON DELETE CASCADE,
+		score INTEGER,
+		watched INTEGER NOT NULL DEFAULT 0,
+		updated_at TEXT NOT NULL DEFAULT (datetime('now')),
+		UNIQUE(user_id, media_item_id)
+	);`
+	_, err := s.db.Exec(schema)
+	return err
+}
+
+func (s *Store) seedIfEmpty(defaultPass string) error {
+	var count int
+	if err := s.db.QueryRow(`SELECT COUNT(*) FROM users`).Scan(&count); err != nil {
+		return err
+	}
+	if count > 0 {
+		return nil
+	}
+	if strings.TrimSpace(defaultPass) == "" {
+		defaultPass = "1234"
+	}
+	hashBytes, err := bcrypt.GenerateFromPassword([]byte(defaultPass), bcrypt.DefaultCost)
+	if err != nil {
+		return err
+	}
+	hash := string(hashBytes)
+
+	_, err = s.db.Exec(
+		`INSERT INTO users (id, username, display_name, password_hash, icon_type, accent_color) VALUES (?, ?, ?, ?, ?, ?)`,
+		"usr_serega", "serega", "Сережа", hash, "green_check_box", "#22C55E",
+	)
+	return err
+}
+
+// --- UserRepository ---
+
+func (s *Store) FindAll(ctx context.Context) ([]domain.User, error) {
+	rows, err := s.db.QueryContext(ctx, `SELECT id, username, display_name, password_hash, icon_type, accent_color, created_at FROM users ORDER BY rowid ASC`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	var out []domain.User
+	for rows.Next() {
+		var u domain.User
+		if err := rows.Scan(&u.ID, &u.Username, &u.DisplayName, &u.PasswordHash, &u.IconType, &u.AccentColor, &u.CreatedAt); err != nil {
+			return nil, err
+		}
+		out = append(out, u)
+	}
+	return out, rows.Err()
+}
+
+func (s *Store) FindByID(ctx context.Context, id string) (*domain.User, error) {
+	var u domain.User
+	err := s.db.QueryRowContext(ctx, `SELECT id, username, display_name, password_hash, icon_type, accent_color, created_at FROM users WHERE id = ?`, id).
+		Scan(&u.ID, &u.Username, &u.DisplayName, &u.PasswordHash, &u.IconType, &u.AccentColor, &u.CreatedAt)
+	if err == sql.ErrNoRows {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	return &u, nil
+}
+
+func (s *Store) FindByUsername(ctx context.Context, username string) (*domain.User, error) {
+	var u domain.User
+	err := s.db.QueryRowContext(ctx, `SELECT id, username, display_name, password_hash, icon_type, accent_color, created_at FROM users WHERE lower(username) = lower(?)`, username).
+		Scan(&u.ID, &u.Username, &u.DisplayName, &u.PasswordHash, &u.IconType, &u.AccentColor, &u.CreatedAt)
+	if err == sql.ErrNoRows {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	return &u, nil
+}
+
+func (s *Store) Create(ctx context.Context, u domain.User) (*domain.User, error) {
+	_, err := s.db.ExecContext(ctx,
+		`INSERT INTO users (id, username, display_name, password_hash, icon_type, accent_color) VALUES (?, ?, ?, ?, ?, ?)`,
+		u.ID, u.Username, u.DisplayName, u.PasswordHash, u.IconType, u.AccentColor,
+	)
+	if err != nil {
+		return nil, err
+	}
+	return s.FindByID(ctx, u.ID)
+}
+
+func (s *Store) UpdatePassword(ctx context.Context, id, passwordHash string) (bool, error) {
+	res, err := s.db.ExecContext(ctx, `UPDATE users SET password_hash = ? WHERE id = ?`, passwordHash, id)
+	if err != nil {
+		return false, err
+	}
+	n, _ := res.RowsAffected()
+	return n > 0, nil
+}
+
+func (s *Store) DeleteByID(ctx context.Context, id string) (bool, error) {
+	res, err := s.db.ExecContext(ctx, `DELETE FROM users WHERE id = ?`, id)
+	if err != nil {
+		return false, err
+	}
+	n, _ := res.RowsAffected()
+	return n > 0, nil
+}
+
+// --- MediaRepository wrapper ---
+
+type MediaStore struct {
+	db *sql.DB
+}
+
+func (s *Store) Media() *MediaStore {
+	return &MediaStore{db: s.db}
+}
+
+func scanMediaRow(scanner interface{ Scan(...any) error }) (domain.MediaItem, error) {
+	var (
+		m                                            domain.MediaItem
+		cat                                          string
+		orig, parentID, extID, extURL, posterURL     sql.NullString
+		partOrder, releaseYear                       sql.NullInt64
+		isGroup                                      int
+	)
+	err := scanner.Scan(
+		&m.ID, &cat, &m.Title, &orig, &isGroup, &parentID, &partOrder,
+		&extID, &extURL, &posterURL, &m.PosterTheme, &releaseYear, &m.Genres, &m.CreatedAt,
+	)
+	if err != nil {
+		return m, err
+	}
+	m.Category = domain.MediaCategory(cat)
+	m.IsGroup = isGroup == 1
+	if orig.Valid {
+		m.OriginalTitle = &orig.String
+	}
+	if parentID.Valid {
+		m.ParentID = &parentID.String
+	}
+	if partOrder.Valid {
+		v := int(partOrder.Int64)
+		m.PartOrder = &v
+	}
+	if extID.Valid {
+		m.ExternalID = &extID.String
+	}
+	if extURL.Valid {
+		m.ExternalURL = &extURL.String
+	}
+	if posterURL.Valid {
+		m.PosterURL = &posterURL.String
+	}
+	if releaseYear.Valid {
+		v := int(releaseYear.Int64)
+		m.ReleaseYear = &v
+	}
+	return m, nil
+}
+
+const mediaSelectCols = `id, category, title, original_title, is_group, parent_id, part_order, external_id, external_url, poster_url, poster_theme, release_year, genres, created_at`
+
+func (m *MediaStore) FindAll(ctx context.Context) ([]domain.MediaItem, error) {
+	rows, err := m.db.QueryContext(ctx, `SELECT `+mediaSelectCols+` FROM media_items ORDER BY rowid ASC`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []domain.MediaItem
+	for rows.Next() {
+		item, err := scanMediaRow(rows)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, item)
+	}
+	return out, rows.Err()
+}
+
+func (m *MediaStore) FindByCategory(ctx context.Context, cat domain.MediaCategory) ([]domain.MediaItem, error) {
+	rows, err := m.db.QueryContext(ctx, `SELECT `+mediaSelectCols+` FROM media_items WHERE category = ? ORDER BY rowid ASC`, string(cat))
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []domain.MediaItem
+	for rows.Next() {
+		item, err := scanMediaRow(rows)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, item)
+	}
+	return out, rows.Err()
+}
+
+func (m *MediaStore) FindByID(ctx context.Context, id string) (*domain.MediaItem, error) {
+	item, err := scanMediaRow(m.db.QueryRowContext(ctx, `SELECT `+mediaSelectCols+` FROM media_items WHERE id = ?`, id))
+	if err == sql.ErrNoRows {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	return &item, nil
+}
+
+func (m *MediaStore) FindByExternalID(ctx context.Context, extID string, cat domain.MediaCategory) (*domain.MediaItem, error) {
+	item, err := scanMediaRow(m.db.QueryRowContext(ctx, `SELECT `+mediaSelectCols+` FROM media_items WHERE external_id = ? AND category = ?`, extID, string(cat)))
+	if err == sql.ErrNoRows {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	return &item, nil
+}
+
+func (m *MediaStore) Create(ctx context.Context, item domain.MediaItem) (*domain.MediaItem, error) {
+	isGroup := 0
+	if item.IsGroup {
+		isGroup = 1
+	}
+	theme := item.PosterTheme
+	if theme == "" {
+		theme = "space"
+	}
+	_, err := m.db.ExecContext(ctx,
+		`INSERT INTO media_items (id, category, title, original_title, is_group, parent_id, part_order, external_id, external_url, poster_url, poster_theme, release_year, genres)
+		 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		item.ID, string(item.Category), item.Title, item.OriginalTitle, isGroup, item.ParentID, item.PartOrder,
+		item.ExternalID, item.ExternalURL, item.PosterURL, theme, item.ReleaseYear, item.Genres,
+	)
+	if err != nil {
+		return nil, err
+	}
+	return m.FindByID(ctx, item.ID)
+}
+
+func (m *MediaStore) DeleteByID(ctx context.Context, id string) (bool, error) {
+	res, err := m.db.ExecContext(ctx, `DELETE FROM media_items WHERE id = ?`, id)
+	if err != nil {
+		return false, err
+	}
+	n, _ := res.RowsAffected()
+	return n > 0, nil
+}
+
+func (m *MediaStore) FindAllStatuses(ctx context.Context) ([]domain.UserStatus, error) {
+	rows, err := m.db.QueryContext(ctx, `SELECT id, user_id, media_item_id, score, watched, updated_at FROM user_statuses`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []domain.UserStatus
+	for rows.Next() {
+		var st domain.UserStatus
+		var score sql.NullInt64
+		var watched int
+		if err := rows.Scan(&st.ID, &st.UserID, &st.MediaItemID, &score, &watched, &st.UpdatedAt); err != nil {
+			return nil, err
+		}
+		if score.Valid {
+			v := int(score.Int64)
+			st.Score = &v
+		}
+		st.Watched = watched == 1
+		out = append(out, st)
+	}
+	return out, rows.Err()
+}
+
+func (m *MediaStore) UpsertStatus(ctx context.Context, userID, mediaItemID string, score *int) error {
+	watched := 0
+	if score != nil {
+		watched = 1
+	}
+	buf := make([]byte, 8)
+	_, _ = rand.Read(buf)
+	id := "st_" + hex.EncodeToString(buf)
+
+	_, err := m.db.ExecContext(ctx, `
+		INSERT INTO user_statuses (id, user_id, media_item_id, score, watched, updated_at)
+		VALUES (?, ?, ?, ?, ?, datetime('now'))
+		ON CONFLICT(user_id, media_item_id) DO UPDATE SET
+			score = excluded.score,
+			watched = excluded.watched,
+			updated_at = datetime('now')
+	`, id, userID, mediaItemID, score, watched)
+	return err
+}

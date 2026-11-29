@@ -1,0 +1,18 @@
+services:
+  kinohub:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: kinohub
+    restart: unless-stopped
+    ports:
+      - "3000:3000"
+    environment:
+      PORT: "3000"
+      DATABASE_URL: "file:/app/data/sqlite.db"
+      JWT_SECRET: "${JWT_SECRET:-}"
+      INVITE_CODE: "${INVITE_CODE:-friends2026}"
+      DEFAULT_SEED_PASSWORD: "${DEFAULT_SEED_PASSWORD:-1234}"
+      KINOPOISK_API_KEY: "${KINOPOISK_API_KEY:-}"
+    volumes:
+      - ./data:/app/data

@@ -1,0 +1,253 @@
+import crypto from 'crypto';
+import type Database from 'better-sqlite3';
+import type {
+  IconType,
+  MediaCategory,
+  MediaItem,
+  PosterTheme,
+  User,
+  UserStatus,
+} from '../../domain/entities.js';
+import type {
+  CreateMediaItemInput,
+  CreateUserInput,
+  MediaRepository,
+  UserRepository,
+} from '../../domain/ports.js';
+
+interface UserRow {
+  id: string;
+  username: string;
+  display_name: string;
+  password_hash: string;
+  icon_type: string;
+  accent_color: string;
+  created_at: string;
+}
+
+interface MediaRow {
+  id: string;
+  category: string;
+  title: string;
+  original_title: string | null;
+  is_group: number;
+  parent_id: string | null;
+  part_order: number | null;
+  external_id: string | null;
+  external_url: string | null;
+  poster_url: string | null;
+  poster_theme: string;
+  release_year: number | null;
+  genres: string;
+  created_at: string;
+}
+
+interface StatusRow {
+  id: string;
+  user_id: string;
+  media_item_id: string;
+  score: number | null;
+  watched: number;
+  updated_at: string;
+}
+
+function mapUserRow(row: UserRow): User {
+  return {
+    id: row.id,
+    username: row.username,
+    displayName: row.display_name,
+    passwordHash: row.password_hash,
+    iconType: row.icon_type as IconType,
+    accentColor: row.accent_color,
+    createdAt: row.created_at,
+  };
+}
+
+function mapMediaRow(row: MediaRow): MediaItem {
+  return {
+    id: row.id,
+    category: row.category as MediaCategory,
+    title: row.title,
+    originalTitle: row.original_title,
+    isGroup: row.is_group === 1,
+    parentId: row.parent_id,
+    partOrder: row.part_order,
+    externalId: row.external_id,
+    externalUrl: row.external_url,
+    posterUrl: row.poster_url,
+    posterTheme: (row.poster_theme || 'space') as PosterTheme,
+    releaseYear: row.release_year,
+    genres: row.genres,
+    createdAt: row.created_at,
+  };
+}
+
+function mapStatusRow(row: StatusRow): UserStatus {
+  return {
+    id: row.id,
+    userId: row.user_id,
+    mediaItemId: row.media_item_id,
+    score: row.score,
+    watched: row.watched === 1,
+    updatedAt: row.updated_at,
+  };
+}
+
+export class SqliteUserRepository implements UserRepository {
+  private readonly db: Database.Database;
+
+  constructor(db: Database.Database) {
+    this.db = db;
+  }
+
+  findAll(): User[] {
+    const rows = this.db
+      .prepare('SELECT * FROM users ORDER BY rowid ASC')
+      .all() as UserRow[];
+    return rows.map(mapUserRow);
+  }
+
+  findById(id: string): User | null {
+    const row = this.db
+      .prepare('SELECT * FROM users WHERE id = ?')
+      .get(id) as UserRow | undefined;
+    return row ? mapUserRow(row) : null;
+  }
+
+  findByUsername(username: string): User | null {
+    const row = this.db
+      .prepare('SELECT * FROM users WHERE lower(username) = lower(?)')
+      .get(username) as UserRow | undefined;
+    return row ? mapUserRow(row) : null;
+  }
+
+  create(input: CreateUserInput): User {
+    this.db
+      .prepare(
+        `INSERT INTO users (id, username, display_name, password_hash, icon_type, accent_color)
+         VALUES (?, ?, ?, ?, ?, ?)`,
+      )
+      .run(
+        input.id,
+        input.username,
+        input.displayName,
+        input.passwordHash,
+        input.iconType,
+        input.accentColor,
+      );
+    const created = this.findById(input.id);
+    if (!created) {
+      throw new Error('Failed to retrieve created user');
+    }
+    return created;
+  }
+
+  updatePassword(id: string, passwordHash: string): boolean {
+    const info = this.db
+      .prepare('UPDATE users SET password_hash = ? WHERE id = ?')
+      .run(passwordHash, id);
+    return info.changes > 0;
+  }
+
+  deleteById(id: string): boolean {
+    const info = this.db.prepare('DELETE FROM users WHERE id = ?').run(id);
+    return info.changes > 0;
+  }
+}
+
+export class SqliteMediaRepository implements MediaRepository {
+  private readonly db: Database.Database;
+
+  constructor(db: Database.Database) {
+    this.db = db;
+  }
+
+  findAll(): MediaItem[] {
+    const rows = this.db
+      .prepare('SELECT * FROM media_items ORDER BY rowid ASC')
+      .all() as MediaRow[];
+    return rows.map(mapMediaRow);
+  }
+
+  findByCategory(category: MediaCategory): MediaItem[] {
+    const rows = this.db
+      .prepare('SELECT * FROM media_items WHERE category = ? ORDER BY rowid ASC')
+      .all(category) as MediaRow[];
+    return rows.map(mapMediaRow);
+  }
+
+  findById(id: string): MediaItem | null {
+    const row = this.db
+      .prepare('SELECT * FROM media_items WHERE id = ?')
+      .get(id) as MediaRow | undefined;
+    return row ? mapMediaRow(row) : null;
+  }
+
+  findByExternalId(externalId: string, category: MediaCategory): MediaItem | null {
+    const row = this.db
+      .prepare('SELECT * FROM media_items WHERE external_id = ? AND category = ?')
+      .get(externalId, category) as MediaRow | undefined;
+    return row ? mapMediaRow(row) : null;
+  }
+
+  create(input: CreateMediaItemInput): MediaItem {
+    this.db
+      .prepare(
+        `INSERT INTO media_items (
+          id, category, title, original_title, is_group, parent_id, part_order,
+          external_id, external_url, poster_url, poster_theme, release_year, genres
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      )
+      .run(
+        input.id,
+        input.category,
+        input.title,
+        input.originalTitle ?? null,
+        input.isGroup ? 1 : 0,
+        input.parentId ?? null,
+        input.partOrder ?? null,
+        input.externalId ?? null,
+        input.externalUrl ?? null,
+        input.posterUrl ?? null,
+        input.posterTheme ?? 'space',
+        input.releaseYear ?? null,
+        input.genres,
+      );
+    const created = this.findById(input.id);
+    if (!created) {
+      throw new Error('Failed to retrieve created media item');
+    }
+    return created;
+  }
+
+  deleteById(id: string): boolean {
+    const info = this.db.prepare('DELETE FROM media_items WHERE id = ?').run(id);
+    return info.changes > 0;
+  }
+
+  findAllStatuses(): UserStatus[] {
+    const rows = this.db.prepare('SELECT * FROM user_statuses').all() as StatusRow[];
+    return rows.map(mapStatusRow);
+  }
+
+  upsertStatus(userId: string, mediaItemId: string, score: number | null): UserStatus {
+    const watched = score !== null ? 1 : 0;
+    const id = `st_${crypto.randomBytes(8).toString('hex')}`;
+
+    this.db
+      .prepare(
+        `INSERT INTO user_statuses (id, user_id, media_item_id, score, watched, updated_at)
+         VALUES (?, ?, ?, ?, ?, datetime('now'))
+         ON CONFLICT(user_id, media_item_id) DO UPDATE SET
+           score = excluded.score,
+           watched = excluded.watched,
+           updated_at = datetime('now')`,
+      )
+      .run(id, userId, mediaItemId, score, watched);
+
+    const row = this.db
+      .prepare('SELECT * FROM user_statuses WHERE user_id = ? AND media_item_id = ?')
+      .get(userId, mediaItemId) as StatusRow;
+    return mapStatusRow(row);
+  }
+}

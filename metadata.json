@@ -1,0 +1,6 @@
+{
+  "name": "Кинохаб",
+  "description": "Self-hosted трекер фильмов, сериалов, аниме, игр и книг для компании друзей с оценками до 11, сагами, рулеткой и умным поиском Кинопоиска.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
