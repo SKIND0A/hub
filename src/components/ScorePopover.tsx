@@ -1,6 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { Flame, RotateCcw } from 'lucide-react';
+import { Check, Flame, MessageSquareText, RotateCcw } from 'lucide-react';
 
 export interface AnchorRect {
   left: number;
@@ -11,34 +11,38 @@ export interface AnchorRect {
 
 interface ScorePopoverProps {
   currentScore: number | null;
+  currentComment: string | null;
   userName: string;
   anchorRect: AnchorRect;
-  onSelect: (score: number | null) => void;
+  onSave: (score: number | null, comment: string | null, closeAfter?: boolean) => void;
   onClose: () => void;
 }
 
-const POPOVER_WIDTH = 236;
+const POPOVER_WIDTH = 264;
 const VIEWPORT_PADDING = 12;
 
 export function ScorePopover({
   currentScore,
+  currentComment,
   userName,
   anchorRect,
-  onSelect,
+  onSave,
   onClose,
 }: ScorePopoverProps) {
   const ref = useRef<HTMLDivElement>(null);
+  const [draftScore, setDraftScore] = useState<number | null>(currentScore);
+  const [draftComment, setDraftComment] = useState<string>(currentComment ?? '');
   const [coords, setCoords] = useState<{ left: number; top: number }>({
     left: anchorRect.left + anchorRect.width / 2 - POPOVER_WIDTH / 2,
-    top: anchorRect.top + anchorRect.height / 2 - 96,
+    top: anchorRect.top + anchorRect.height / 2 - 150,
   });
 
   useLayoutEffect(() => {
     const el = ref.current;
     const width = el?.offsetWidth || POPOVER_WIDTH;
-    const height = el?.offsetHeight || 196;
+    const height = el?.offsetHeight || 310;
 
-    // Position centered directly OVER the clicked score button
+    // Position centered directly OVER the clicked score button, clamped inside viewport
     const desiredLeft = anchorRect.left + anchorRect.width / 2 - width / 2;
     const desiredTop = anchorRect.top + anchorRect.height / 2 - height / 2;
 
@@ -72,33 +76,59 @@ export function ScorePopover({
     };
   }, [onClose]);
 
+  const normalizedDraftComment = draftComment.trim() || null;
+  const commentChanged = normalizedDraftComment !== (currentComment?.trim() || null);
+
+  const handlePickScore = (val: number) => {
+    setDraftScore(val);
+    // Save score immediately (preserving current comment draft) so user can either
+    // click away right away OR add/edit a comment right below and hit Save.
+    onSave(val, normalizedDraftComment, false);
+  };
+
+  const handleCommit = () => {
+    onSave(draftScore, normalizedDraftComment, true);
+  };
+
+  const handleReset = () => {
+    setDraftScore(null);
+    setDraftComment('');
+    onSave(null, null, true);
+  };
+
   return createPortal(
     <div
       ref={ref}
-      style={{ left: `${coords.left}px`, top: `${coords.top}px` }}
-      className="fixed z-[100] w-[236px] rounded-xl border border-white/15 bg-[#101622]/98 p-3 shadow-2xl shadow-black/85 backdrop-blur-md"
+      style={{
+        left: `${coords.left}px`,
+        top: `${coords.top}px`,
+        boxShadow: 'var(--popover-shadow)',
+      }}
+      className="fixed z-[100] w-[264px] rounded-xl border border-[var(--border-strong)] bg-[var(--bg-popover)] p-3 backdrop-blur-md"
       role="dialog"
-      aria-label={`Выбрать оценку для ${userName}`}
+      aria-label={`Оценка и комментарий — ${userName}`}
     >
-      <div className="mb-2 flex items-center justify-between text-[11px] text-slate-400">
+      <div className="mb-2 flex items-center justify-between text-[11px] text-[var(--text-muted)]">
         <span className="truncate font-medium">Оценка · {userName}</span>
-        {currentScore !== null && (
-          <span className="font-mono-num text-slate-200">{currentScore}/11</span>
+        {draftScore !== null && (
+          <span className="font-mono-num font-semibold text-[var(--text-primary)]">
+            {draftScore}/11
+          </span>
         )}
       </div>
 
       <div className="grid grid-cols-5 gap-1.5">
         {[1, 2, 3, 4, 5, 6, 7, 8, 9, 10].map((val) => {
-          const active = currentScore === val;
+          const active = draftScore === val;
           return (
             <button
               key={val}
               type="button"
-              onClick={() => onSelect(val)}
+              onClick={() => handlePickScore(val)}
               className={`h-8 rounded-lg font-mono-num text-xs font-semibold transition ${
                 active
-                  ? 'border border-cyan-300 bg-cyan-400/20 text-cyan-200'
-                  : 'border border-white/10 bg-white/[0.03] text-slate-200 hover:border-cyan-400/50 hover:bg-white/[0.08]'
+                  ? 'border border-[var(--accent)] bg-[var(--accent-soft)] text-[var(--accent-text)]'
+                  : 'border border-[var(--border-subtle)] bg-[var(--bg-subtle)] text-[var(--text-primary)] hover:border-[var(--accent-border)] hover:bg-[var(--bg-hover)]'
               }`}
             >
               {val}
@@ -109,25 +139,68 @@ export function ScorePopover({
 
       <button
         type="button"
-        onClick={() => onSelect(11)}
+        onClick={() => handlePickScore(11)}
         className={`mt-2 flex w-full items-center justify-center gap-1.5 rounded-lg py-2 font-mono-num text-xs font-bold transition ${
-          currentScore === 11
-            ? 'masterpiece-glow text-amber-200 ring-1 ring-amber-300/70'
-            : 'masterpiece-glow text-amber-300 hover:brightness-110'
+          draftScore === 11
+            ? 'masterpiece-glow ring-1 ring-amber-400/70'
+            : 'masterpiece-glow hover:brightness-105'
         }`}
       >
-        <Flame className="h-3.5 w-3.5 text-amber-400" />
+        <Flame className="h-3.5 w-3.5" />
         11 — Шедевр
       </button>
 
-      <button
-        type="button"
-        onClick={() => onSelect(null)}
-        className="mt-1.5 flex w-full items-center justify-center gap-1.5 rounded-lg border border-white/8 bg-white/[0.02] py-1.5 text-[11px] font-medium text-slate-400 transition hover:border-white/20 hover:text-slate-200"
-      >
-        <RotateCcw className="h-3 w-3" />
-        Не смотрел (сбросить)
-      </button>
+      {/* Personal Comment Input */}
+      <div className="mt-2.5 border-t border-[var(--border-divider)] pt-2.5">
+        <label
+          htmlFor="score-comment-input"
+          className="mb-1 flex items-center justify-between text-[11px] font-medium text-[var(--text-muted)]"
+        >
+          <span className="inline-flex items-center gap-1">
+            <MessageSquareText className="h-3 w-3 text-[var(--accent-text)]" />
+            Комментарий
+          </span>
+          <span className="font-mono-num text-[10px] text-[var(--text-faint)]">
+            {draftComment.length}/500
+          </span>
+        </label>
+        <textarea
+          id="score-comment-input"
+          rows={2}
+          maxLength={500}
+          value={draftComment}
+          onChange={(e) => setDraftComment(e.target.value)}
+          onKeyDown={(e) => {
+            if (e.key === 'Enter' && !e.shiftKey) {
+              e.preventDefault();
+              handleCommit();
+            }
+          }}
+          placeholder="Впечатления, заметка к оценке..."
+          className="kh-input w-full resize-none px-2.5 py-1.5 text-xs leading-snug"
+        />
+      </div>
+
+      <div className="mt-2 flex items-center gap-1.5">
+        <button
+          type="button"
+          onClick={handleCommit}
+          className="kh-btn-primary flex flex-1 items-center justify-center gap-1 py-1.5 text-xs font-bold"
+        >
+          <Check className="h-3.5 w-3.5" />
+          {commentChanged ? 'Сохранить' : 'Готово'}
+        </button>
+
+        <button
+          type="button"
+          onClick={handleReset}
+          title="Сбросить оценку и комментарий"
+          className="kh-btn-secondary flex items-center justify-center gap-1 px-2.5 py-1.5 text-[11px] font-medium"
+        >
+          <RotateCcw className="h-3 w-3" />
+          Сброс
+        </button>
+      </div>
     </div>,
     document.body,
   );

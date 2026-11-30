@@ -24,7 +24,7 @@ type MediaRepository interface {
 	Create(ctx context.Context, item MediaItem) (*MediaItem, error)
 	DeleteByID(ctx context.Context, id string) (bool, error)
 	FindAllStatuses(ctx context.Context) ([]UserStatus, error)
-	UpsertStatus(ctx context.Context, userID, mediaItemID string, score *int) error
+	UpsertStatus(ctx context.Context, userID, mediaItemID string, score *int, comment *string, updateComment bool) error
 }
 
 type PasswordHasher interface {
@@ -37,6 +37,27 @@ type TokenService interface {
 	Verify(token string) (*AuthTokenPayload, error)
 }
 
+type MetadataCache interface {
+	GetMetadataCache(ctx context.Context, key string) ([]byte, string, bool)
+	SetMetadataCache(ctx context.Context, key string, payload []byte, source string, ttlMs int64)
+}
+
+type SequelsLookupInput struct {
+	ExternalID    string
+	Title         string
+	OriginalTitle *string
+	ReleaseYear   *int
+	PosterURL     *string
+	Genres        []string
+	IsSeries      bool
+}
+
+type SequelsLookupResult struct {
+	SagaName  *string                  `json:"sagaName"`
+	SagaParts []MetadataPartSuggestion `json:"sagaParts"`
+}
+
 type MetadataProvider interface {
 	Lookup(ctx context.Context, query string, category MediaCategory) ([]MetadataLookupResult, bool, error)
+	LookupSequels(ctx context.Context, input SequelsLookupInput) (SequelsLookupResult, error)
 }

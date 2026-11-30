@@ -1,4 +1,4 @@
-export const MEDIA_CATEGORIES = ['MOVIE', 'SERIES', 'ANIME', 'GAME', 'BOOK'] as const;
+export const MEDIA_CATEGORIES = ['MOVIE', 'SERIES', 'ANIME', 'CARTOON', 'GAME', 'BOOK'] as const;
 export type MediaCategory = (typeof MEDIA_CATEGORIES)[number];
 
 export const ICON_TYPES = [
@@ -46,6 +46,7 @@ export interface UserStatus {
   mediaItemId: string;
   score: number | null;
   watched: boolean;
+  comment: string | null;
   updatedAt: string;
 }
 
@@ -76,7 +77,7 @@ export interface SagaUserAggregate {
 
 export interface MediaItemWithDetails extends MediaItem {
   genreList: string[];
-  statuses: Record<string, { score: number | null; watched: boolean }>;
+  statuses: Record<string, { score: number | null; watched: boolean; comment: string | null }>;
   averageScore: number | null;
   ratedCount: number;
   hasEleven: boolean;
@@ -134,7 +135,7 @@ export interface MetadataLookupResult {
   kpRating: number | null;
   category: MediaCategory;
   matchProbability: number;
-  source: 'kinopoisk_api' | 'builtin_catalog' | 'url_parser';
+  source: 'wikidata_parser' | 'kinopoisk_api' | 'builtin_catalog' | 'url_parser';
   sagaName: string | null;
   sagaParts: MetadataPartSuggestion[];
 }
@@ -189,7 +190,10 @@ export function computeItemDetails(
   users: PublicUser[],
   childItems: MediaItem[] = [],
 ): MediaItemWithDetails {
-  const statusMap: Record<string, { score: number | null; watched: boolean }> = {};
+  const statusMap: Record<
+    string,
+    { score: number | null; watched: boolean; comment: string | null }
+  > = {};
   const itemStatuses = allStatuses.filter((s) => s.mediaItemId === item.id);
 
   for (const user of users) {
@@ -197,6 +201,7 @@ export function computeItemDetails(
     statusMap[user.id] = {
       score: match?.score ?? null,
       watched: Boolean(match?.watched || (match?.score !== null && match?.score !== undefined)),
+      comment: match?.comment ?? null,
     };
   }
 

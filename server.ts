@@ -3,11 +3,12 @@ import path from 'path';
 import express from 'express';
 import cookieParser from 'cookie-parser';
 import { createServer as createViteServer } from 'vite';
-import { initDatabase } from './server/repository/sqlite/database.js';
+import { createDatabaseSnapshot, initDatabase } from './server/repository/sqlite/database.js';
 import {
   SqliteMediaRepository,
   SqliteUserRepository,
 } from './server/repository/sqlite/repositories.js';
+import { SqliteMetadataCache } from './server/repository/sqlite/metadataCache.js';
 import {
   BcryptPasswordHasher,
   JoseTokenService,
@@ -25,9 +26,13 @@ async function bootstrap() {
   const db = initDatabase(process.env.DATABASE_URL);
   const userRepo = new SqliteUserRepository(db);
   const mediaRepo = new SqliteMediaRepository(db);
+  const metadataCache = new SqliteMetadataCache(db);
   const hasher = new BcryptPasswordHasher(10);
   const tokenService = new JoseTokenService(process.env.JWT_SECRET);
-  const metadataProvider = new KinopoiskMetadataProvider(process.env.KINOPOISK_API_KEY);
+  const metadataProvider = new KinopoiskMetadataProvider(
+    process.env.KINOPOISK_API_KEY,
+    metadataCache,
+  );
 
   // 2. Use Cases
   const authUseCase = new AuthUseCase(
@@ -44,7 +49,7 @@ async function bootstrap() {
   app.use(express.json({ limit: '1mb' }));
   app.use(cookieParser());
 
-  app.use('/api', createApiRouter(authUseCase, mediaUseCase));
+  app.use('/api', createApiRouter(authUseCase, mediaUseCase, () => createDatabaseSnapshot(db)));
 
   app.get('/kinohub-source.zip', (_req, res) => {
     const zipPath = path.resolve(process.cwd(), 'public', 'kinohub-source.zip');

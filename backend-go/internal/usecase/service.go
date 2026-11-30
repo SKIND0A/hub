@@ -389,11 +389,12 @@ type CreateMediaInput struct {
 	ExternalID    *string                         `json:"externalId"`
 	ExternalURL   *string                         `json:"externalUrl"`
 	PosterURL     *string                         `json:"posterUrl"`
-	PosterTheme   string                          `json:"posterTheme"`
-	InitialScore  *int                            `json:"initialScore"`
-	AddAsSaga     bool                            `json:"addAsSaga"`
-	SagaName      *string                         `json:"sagaName"`
-	SagaParts     []domain.MetadataPartSuggestion `json:"sagaParts"`
+	PosterTheme    string                          `json:"posterTheme"`
+	InitialScore   *int                            `json:"initialScore"`
+	InitialComment *string                         `json:"initialComment"`
+	AddAsSaga      bool                            `json:"addAsSaga"`
+	SagaName       *string                         `json:"sagaName"`
+	SagaParts      []domain.MetadataPartSuggestion `json:"sagaParts"`
 }
 
 func (m *MediaUseCase) CreateMedia(ctx context.Context, in CreateMediaInput, actorUserID string) (string, bool, error) {
@@ -466,8 +467,8 @@ func (m *MediaUseCase) CreateMedia(ctx context.Context, in CreateMediaInput, act
 			if err != nil {
 				return "", false, err
 			}
-			if in.InitialScore != nil && *in.InitialScore >= 1 && *in.InitialScore <= 11 && in.ExternalID != nil && pExtID != nil && *in.ExternalID == *pExtID {
-				_ = m.media.UpsertStatus(ctx, actorUserID, pID, in.InitialScore)
+			if ((in.InitialScore != nil && *in.InitialScore >= 1 && *in.InitialScore <= 11) || (in.InitialComment != nil && strings.TrimSpace(*in.InitialComment) != "")) && in.ExternalID != nil && pExtID != nil && *in.ExternalID == *pExtID {
+				_ = m.media.UpsertStatus(ctx, actorUserID, pID, in.InitialScore, in.InitialComment, true)
 			}
 		}
 		return sagaID, true, nil
@@ -499,13 +500,13 @@ func (m *MediaUseCase) CreateMedia(ctx context.Context, in CreateMediaInput, act
 	if err != nil {
 		return "", false, err
 	}
-	if in.InitialScore != nil && *in.InitialScore >= 1 && *in.InitialScore <= 11 {
-		_ = m.media.UpsertStatus(ctx, actorUserID, id, in.InitialScore)
+	if (in.InitialScore != nil && *in.InitialScore >= 1 && *in.InitialScore <= 11) || (in.InitialComment != nil && strings.TrimSpace(*in.InitialComment) != "") {
+		_ = m.media.UpsertStatus(ctx, actorUserID, id, in.InitialScore, in.InitialComment, true)
 	}
 	return id, false, nil
 }
 
-func (m *MediaUseCase) SetScore(ctx context.Context, mediaID, targetUserID string, score *int) error {
+func (m *MediaUseCase) SetScore(ctx context.Context, mediaID, targetUserID string, score *int, comment *string, updateComment bool) error {
 	item, err := m.media.FindByID(ctx, mediaID)
 	if err != nil {
 		return err
@@ -526,7 +527,7 @@ func (m *MediaUseCase) SetScore(ctx context.Context, mediaID, targetUserID strin
 	if score != nil && (*score < 1 || *score > 11) {
 		return &AppError{Status: http.StatusBadRequest, Message: "Оценка должна быть от 1 до 11"}
 	}
-	return m.media.UpsertStatus(ctx, targetUserID, mediaID, score)
+	return m.media.UpsertStatus(ctx, targetUserID, mediaID, score, comment, updateComment)
 }
 
 func (m *MediaUseCase) DeleteMedia(ctx context.Context, mediaID string) error {
@@ -542,4 +543,8 @@ func (m *MediaUseCase) DeleteMedia(ctx context.Context, mediaID string) error {
 
 func (m *MediaUseCase) LookupMetadata(ctx context.Context, q string, cat domain.MediaCategory) ([]domain.MetadataLookupResult, bool, error) {
 	return m.metadata.Lookup(ctx, q, cat)
+}
+
+func (m *MediaUseCase) LookupSequels(ctx context.Context, in domain.SequelsLookupInput) (domain.SequelsLookupResult, error) {
+	return m.metadata.LookupSequels(ctx, in)
 }

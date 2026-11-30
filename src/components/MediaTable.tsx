@@ -1,4 +1,4 @@
-import { Fragment, useState } from 'react';
+import { Fragment, useEffect, useState } from 'react';
 import {
   ArrowUpDown,
   ChevronDown,
@@ -6,15 +6,25 @@ import {
   ExternalLink,
   Flame,
   Layers,
+  MessageSquareText,
   Play,
   Trash2,
   Check,
   X,
 } from 'lucide-react';
 import type { MediaItemWithDetails, PublicUser } from '../types/media';
+import type { DensityMode } from '../types/appearance';
 import { PosterArtwork } from './PosterArtwork';
 import { UserSignatureIcon } from './UserBadge';
 import { ScorePopover, type AnchorRect } from './ScorePopover';
+import { CommentTooltip, type CommentTooltipEntry } from './CommentTooltip';
+import {
+  WATCHABLE_CATEGORIES,
+  buildKinokinoWatchUrl,
+  formatLinkLabel,
+  isSafeLink,
+  pluralizeParts,
+} from '../utils/mediaHelpers';
 
 export type SortMode = 'default' | 'avg_desc' | 'avg_asc' | 'title_asc' | 'year_desc';
 
@@ -23,6 +33,8 @@ interface MediaTableProps {
   users: PublicUser[];
   currentUser: PublicUser;
   editAllMode: boolean;
+  compactLayout?: boolean;
+  density?: DensityMode;
   expandedSagas: Record<string, boolean>;
   highlightedItemId: string | null;
   sortMode: SortMode;
@@ -30,65 +42,14 @@ interface MediaTableProps {
   onToggleSaga: (sagaId: string) => void;
   onToggleGenre: (genre: string) => void;
   onSortChange: (next: SortMode) => void;
-  onRate: (mediaItemId: string, targetUserId: string, score: number | null) => void;
+  onRate: (
+    mediaItemId: string,
+    targetUserId: string,
+    score: number | null,
+    comment?: string | null,
+  ) => void;
   onDelete: (mediaItemId: string) => void;
   onOpenAddModal: () => void;
-}
-
-function formatLinkLabel(url: string): string {
-  try {
-    const parsed = new URL(url);
-    return `${parsed.host.replace(/^www\./, '')}${parsed.pathname.replace(/\/$/, '')}`;
-  } catch {
-    return url;
-  }
-}
-
-function isSafeLink(url: string | null): url is string {
-  if (!url) return false;
-  return /^https?:\/\//i.test(url);
-}
-
-const WATCHABLE_CATEGORIES = new Set(['MOVIE', 'SERIES', 'ANIME']);
-
-function buildKinokinoWatchUrl(item: MediaItemWithDetails): string | null {
-  if (!WATCHABLE_CATEGORIES.has(item.category)) {
-    return null;
-  }
-
-  const candidateUrl = item.externalUrl ?? item.parts[0]?.externalUrl ?? null;
-  if (isSafeLink(candidateUrl)) {
-    try {
-      const parsed = new URL(candidateUrl);
-      const host = parsed.hostname.toLowerCase();
-      if (host === 'kinopoisk.ru' || host.endsWith('.kinopoisk.ru')) {
-        parsed.protocol = 'https:';
-        parsed.hostname = 'www.kinokino.vip';
-        return parsed.toString();
-      }
-      if (host === 'kinokino.vip' || host.endsWith('.kinokino.vip')) {
-        return parsed.toString();
-      }
-    } catch {
-      // Fall through to externalId check
-    }
-  }
-
-  const candidateId = item.externalId ?? item.parts[0]?.externalId ?? null;
-  if (candidateId && /^\d+$/.test(candidateId.trim())) {
-    const kind = item.category === 'SERIES' ? 'series' : 'film';
-    return `https://www.kinokino.vip/${kind}/${candidateId.trim()}/`;
-  }
-
-  return null;
-}
-
-function pluralizeParts(n: number): string {
-  const mod10 = n % 10;
-  const mod100 = n % 100;
-  if (mod10 === 1 && mod100 !== 11) return `${n} часть`;
-  if (mod10 >= 2 && mod10 <= 4 && (mod100 < 12 || mod100 > 14)) return `${n} части`;
-  return `${n} частей`;
 }
 
 export function MediaTable({
@@ -96,6 +57,8 @@ export function MediaTable({
   users,
   currentUser,
   editAllMode,
+  compactLayout = false,
+  density = 'comfortable',
   expandedSagas,
   highlightedItemId,
   sortMode,
@@ -112,7 +75,27 @@ export function MediaTable({
     userId: string;
     anchorRect: AnchorRect;
   } | null>(null);
+  const [hoveredComment, setHoveredComment] = useState<{
+    user: PublicUser;
+    anchorRect: AnchorRect;
+    entries: CommentTooltipEntry[];
+  } | null>(null);
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!hoveredComment) return;
+    const hide = () => setHoveredComment(null);
+    window.addEventListener('scroll', hide, true);
+    window.addEventListener('resize', hide);
+    return () => {
+      window.removeEventListener('scroll', hide, true);
+      window.removeEventListener('resize', hide);
+    };
+  }, [hoveredComment]);
+
+  const isDense = compactLayout || density === 'compact';
+  const cellPy = isDense ? 'py-2' : 'py-3';
+  const posterSize = compactLayout ? 'xs' : 'sm';
 
   const cycleAvgSort = () => {
     if (sortMode === 'avg_desc') onSortChange('avg_asc');
@@ -127,39 +110,56 @@ export function MediaTable({
 
   const renderAverageBadge = (avg: number | null, hasEleven: boolean) => {
     if (avg === null) {
-      return <span className="font-mono-num text-sm text-slate-500">—</span>;
+      return <span className="font-mono-num text-sm text-[var(--text-faint)]">—</span>;
     }
     const isGold = hasEleven && avg >= 9.8;
     return (
       <span
-        className={`inline-flex min-w-[60px] items-center justify-center gap-1 rounded-lg px-2.5 py-1.5 font-mono-num text-xs font-bold ${
+        className={`inline-flex min-w-[56px] items-center justify-center gap-1 rounded-lg px-2.5 py-1 font-mono-num text-xs font-bold ${
           isGold
-            ? 'masterpiece-glow text-amber-300'
+            ? 'masterpiece-glow'
             : avg >= 8.5
-              ? 'border border-emerald-500/35 bg-emerald-500/12 text-emerald-300'
+              ? 'kh-score-high'
               : avg >= 6.5
-                ? 'border border-cyan-500/30 bg-cyan-500/10 text-cyan-200'
-                : 'border border-white/10 bg-white/[0.04] text-slate-300'
+                ? 'kh-score-mid'
+                : 'border border-[var(--border-subtle)] bg-[var(--bg-subtle)] text-[var(--text-secondary)]'
         }`}
       >
         {avg.toFixed(1)}
-        {isGold && <Flame className="h-3.5 w-3.5 text-amber-400" />}
+        {isGold && <Flame className="h-3.5 w-3.5" />}
       </span>
     );
   };
 
   const renderScoreCell = (item: MediaItemWithDetails, user: PublicUser) => {
-    const score = item.statuses[user.id]?.score ?? null;
+    const status = item.statuses[user.id];
+    const score = status?.score ?? null;
+    const comment = status?.comment?.trim() || null;
     const canEdit = editAllMode || user.id === currentUser.id;
     const isOpen = openCell?.itemId === item.id && openCell?.userId === user.id;
 
     return (
-      <td key={user.id} className="relative px-3 py-3 text-center align-middle">
+      <td key={user.id} className={`relative px-2.5 ${cellPy} text-center align-middle`}>
         <button
           type="button"
-          disabled={!canEdit}
+          onMouseEnter={(e) => {
+            if (!comment || isOpen) return;
+            const rect = e.currentTarget.getBoundingClientRect();
+            setHoveredComment({
+              user,
+              anchorRect: {
+                left: rect.left,
+                top: rect.top,
+                width: rect.width,
+                height: rect.height,
+              },
+              entries: [{ score, comment }],
+            });
+          }}
+          onMouseLeave={() => setHoveredComment(null)}
           onClick={(e) => {
             if (!canEdit) return;
+            setHoveredComment(null);
             if (isOpen) {
               setOpenCell(null);
               return;
@@ -176,21 +176,30 @@ export function MediaTable({
               },
             });
           }}
+          aria-disabled={!canEdit}
           title={
-            canEdit
-              ? `Изменить оценку (${user.displayName})`
-              : `Оценку может менять только ${user.displayName}`
+            comment
+              ? undefined
+              : canEdit
+                ? `Изменить оценку или добавить комментарий (${user.displayName})`
+                : `Оценку может менять только ${user.displayName}`
           }
-          className={`inline-flex min-w-[64px] items-center justify-center gap-1.5 rounded-lg px-2.5 py-1.5 font-mono-num text-xs font-semibold transition ${
+          className={`inline-flex min-w-[60px] items-center justify-center gap-1.5 rounded-lg px-2.5 ${
+            isDense ? 'py-1' : 'py-1.5'
+          } font-mono-num text-xs font-semibold transition ${
             score === 11
-              ? 'masterpiece-glow text-amber-300'
+              ? 'masterpiece-glow'
               : score !== null
-                ? 'border border-white/10 bg-[#141c28] text-slate-100'
-                : 'border border-transparent text-slate-500'
+                ? 'border border-[var(--border-subtle)] bg-[var(--bg-score)] text-[var(--text-primary)]'
+                : comment
+                  ? 'border border-[var(--accent-border)] bg-[var(--accent-soft)] text-[var(--accent-text)]'
+                  : 'border border-transparent text-[var(--text-faint)]'
           } ${
             canEdit
-              ? 'cursor-pointer hover:border-cyan-400/50 hover:bg-white/[0.06]'
-              : 'cursor-default opacity-85'
+              ? 'cursor-pointer hover:border-[var(--accent-border)] hover:bg-[var(--bg-hover)]'
+              : comment
+                ? 'cursor-help opacity-95'
+                : 'cursor-default opacity-85'
           }`}
         >
           {score !== null ? (
@@ -201,21 +210,31 @@ export function MediaTable({
                 size={13}
               />
               <span>{score}</span>
-              {score === 11 && <Flame className="h-3.5 w-3.5 text-amber-400" />}
+              {score === 11 && <Flame className="h-3.5 w-3.5" />}
             </>
           ) : (
             <span>-</span>
+          )}
+          {comment && (
+            <MessageSquareText
+              className={`h-3 w-3 shrink-0 ${
+                score === 11 ? 'opacity-90' : 'text-[var(--accent-text)]'
+              }`}
+            />
           )}
         </button>
 
         {isOpen && openCell && (
           <ScorePopover
             currentScore={score}
+            currentComment={comment}
             userName={user.displayName}
             anchorRect={openCell.anchorRect}
-            onSelect={(nextScore) => {
-              onRate(item.id, user.id, nextScore);
-              setOpenCell(null);
+            onSave={(nextScore, nextComment, closeAfter = true) => {
+              onRate(item.id, user.id, nextScore, nextComment);
+              if (closeAfter) {
+                setOpenCell(null);
+              }
             }}
             onClose={() => setOpenCell(null)}
           />
@@ -227,7 +246,7 @@ export function MediaTable({
   const renderDeleteCell = (itemId: string) => {
     const isConfirming = confirmDeleteId === itemId;
     return (
-      <td className="px-3 py-3 text-center align-middle">
+      <td className={`px-2.5 ${cellPy} text-center align-middle`}>
         {isConfirming ? (
           <div className="inline-flex items-center gap-1">
             <button
@@ -237,7 +256,7 @@ export function MediaTable({
                 setConfirmDeleteId(null);
               }}
               aria-label="Подтвердить удаление"
-              className="rounded-md border border-rose-400/50 bg-rose-500/20 p-1 text-rose-200 transition hover:bg-rose-500/35"
+              className="rounded-md border border-[var(--danger-border)] bg-[var(--danger-bg)] p-1 text-[var(--danger-text)] transition hover:brightness-110"
             >
               <Check className="h-3.5 w-3.5" />
             </button>
@@ -245,7 +264,7 @@ export function MediaTable({
               type="button"
               onClick={() => setConfirmDeleteId(null)}
               aria-label="Отменить удаление"
-              className="rounded-md border border-white/10 bg-white/[0.04] p-1 text-slate-400 transition hover:text-white"
+              className="kh-btn-secondary p-1"
             >
               <X className="h-3.5 w-3.5" />
             </button>
@@ -255,7 +274,7 @@ export function MediaTable({
             type="button"
             onClick={() => setConfirmDeleteId(itemId)}
             aria-label="Удалить тайтл"
-            className="rounded-lg p-1.5 text-slate-500 transition hover:bg-rose-500/10 hover:text-rose-300"
+            className="rounded-lg p-1.5 text-[var(--text-faint)] transition hover:bg-[var(--danger-bg)] hover:text-[var(--danger-icon)]"
           >
             <Trash2 className="h-4 w-4" />
           </button>
@@ -266,17 +285,17 @@ export function MediaTable({
 
   if (items.length === 0) {
     return (
-      <div className="glass-surface flex flex-col items-center justify-center rounded-2xl px-6 py-16 text-center">
-        <p className="text-base font-semibold text-slate-200">
+      <div className="glass-surface flex flex-col items-center justify-center px-6 py-16 text-center">
+        <p className="text-base font-semibold text-[var(--text-primary)]">
           Список пока пуст
         </p>
-        <p className="mt-1.5 max-w-md text-xs text-slate-400">
+        <p className="mt-1.5 max-w-md text-xs text-[var(--text-muted)]">
           Добавьте первый тайтл вручную или через поиск Кинопоиска.
         </p>
         <button
           type="button"
           onClick={onOpenAddModal}
-          className="mt-5 rounded-xl bg-cyan-300 px-4 py-2 text-xs font-bold text-[#07131a] transition hover:bg-cyan-200"
+          className="kh-btn-primary mt-5 px-4 py-2 text-xs font-bold"
         >
           + Добавить контент
         </button>
@@ -289,9 +308,10 @@ export function MediaTable({
   const renderWatchCell = (item: MediaItemWithDetails, compact = false) => {
     if (!showWatchColumn) return null;
     const watchUrl = buildKinokinoWatchUrl(item);
+    const smallBtn = compact || isDense;
 
     return (
-      <td className={`py-3 pl-3 pr-1 text-center align-middle ${compact ? 'py-2.5' : ''}`}>
+      <td className={`${cellPy} pl-3 pr-1 text-center align-middle`}>
         {watchUrl ? (
           <a
             href={watchUrl}
@@ -299,20 +319,20 @@ export function MediaTable({
             rel="noopener noreferrer"
             title={`Смотреть «${item.title}» на kinokino.vip`}
             aria-label={`Смотреть ${item.title}`}
-            className={`inline-flex items-center justify-center rounded-lg border border-cyan-400/35 bg-cyan-400/10 text-cyan-300 transition hover:border-cyan-300 hover:bg-cyan-300 hover:text-[#07131a] ${
-              compact ? 'h-8 w-8' : 'h-9 w-9'
+            className={`inline-flex items-center justify-center rounded-lg border border-[var(--accent-border)] bg-[var(--accent-soft)] text-[var(--accent-text)] transition hover:border-transparent hover:bg-[var(--accent)] hover:text-[var(--accent-fg)] ${
+              smallBtn ? 'h-8 w-8' : 'h-9 w-9'
             }`}
           >
-            <Play className="h-4 w-4 translate-x-[1px] fill-current" />
+            <Play className="h-3.5 w-3.5 translate-x-[1px] fill-current" />
           </a>
         ) : (
           <span
             title="Нет ссылки Кинопоиска"
-            className={`inline-flex items-center justify-center rounded-lg border border-white/5 bg-white/[0.02] text-slate-600 ${
-              compact ? 'h-8 w-8' : 'h-9 w-9'
+            className={`inline-flex items-center justify-center rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-subtle)] text-[var(--text-faint)] opacity-45 ${
+              smallBtn ? 'h-8 w-8' : 'h-9 w-9'
             }`}
           >
-            <Play className="h-3.5 w-3.5 translate-x-[1px] fill-current opacity-40" />
+            <Play className="h-3.5 w-3.5 translate-x-[1px] fill-current" />
           </span>
         )}
       </td>
@@ -320,29 +340,31 @@ export function MediaTable({
   };
 
   return (
-    <div className="glass-surface overflow-visible rounded-2xl">
+    <div className="glass-surface overflow-visible">
       <div className="overflow-x-auto">
         <table className="w-full min-w-[780px] border-collapse text-left">
           <thead>
-            <tr className="border-b border-white/10 text-[11px] font-semibold tracking-wider text-slate-400">
+            <tr className="border-b border-[var(--border-subtle)] text-[11px] font-semibold tracking-wider text-[var(--text-muted)]">
               {showWatchColumn && (
-                <th className="w-[52px] py-3.5 pl-3 pr-1 text-center" aria-label="Смотреть" />
+                <th className="w-[48px] py-3 pl-3 pr-1 text-center" aria-label="Смотреть" />
               )}
-              <th className="w-[74px] px-3 py-3.5 font-mono-num">Постер</th>
-              <th className="px-3 py-3.5">
+              <th className={`${compactLayout ? 'w-[56px]' : 'w-[70px]'} px-3 py-3 font-mono-num`}>
+                Постер
+              </th>
+              <th className="px-3 py-3">
                 <button
                   type="button"
                   onClick={cycleTitleSort}
-                  className="inline-flex items-center gap-1.5 text-left text-[11px] font-semibold tracking-wider text-slate-400 transition hover:text-white"
+                  className="inline-flex items-center gap-1.5 text-left text-[11px] font-semibold tracking-wider text-[var(--text-muted)] transition hover:text-[var(--text-primary)]"
                 >
                   Название и жанры
                   <ArrowUpDown
-                    className={`h-3.5 w-3.5 ${sortMode === 'title_asc' ? 'text-cyan-300' : ''}`}
+                    className={`h-3.5 w-3.5 ${sortMode === 'title_asc' ? 'text-[var(--accent-text)]' : ''}`}
                   />
                 </button>
               </th>
               {users.map((user) => (
-                <th key={user.id} className="px-3 py-3.5 text-center">
+                <th key={user.id} className="px-2.5 py-3 text-center">
                   <div className="inline-flex items-center justify-center gap-1.5 whitespace-nowrap">
                     <UserSignatureIcon
                       iconType={user.iconType}
@@ -350,33 +372,38 @@ export function MediaTable({
                       size={14}
                     />
                     <span
-                      className="text-xs font-semibold"
-                      style={{ color: user.id === currentUser.id ? user.accentColor : '#cbd5e1' }}
+                      className={`text-xs font-semibold ${
+                        user.id === currentUser.id
+                          ? 'text-[var(--text-primary)] underline decoration-[var(--accent)] decoration-2 underline-offset-4'
+                          : 'text-[var(--text-secondary)]'
+                      }`}
                     >
                       {user.displayName}
                     </span>
                   </div>
                 </th>
               ))}
-              <th className="px-3 py-3.5 text-center">
+              <th className="px-3 py-3 text-center">
                 <button
                   type="button"
                   onClick={cycleAvgSort}
-                  className="inline-flex items-center justify-center gap-1.5 whitespace-nowrap text-[11px] font-semibold tracking-wider text-slate-400 transition hover:text-white"
+                  className="inline-flex items-center justify-center gap-1.5 whitespace-nowrap text-[11px] font-semibold tracking-wider text-[var(--text-muted)] transition hover:text-[var(--text-primary)]"
                 >
                   Средний балл
                   <ArrowUpDown
                     className={`h-3.5 w-3.5 ${
-                      sortMode === 'avg_desc' || sortMode === 'avg_asc' ? 'text-cyan-300' : ''
+                      sortMode === 'avg_desc' || sortMode === 'avg_asc'
+                        ? 'text-[var(--accent-text)]'
+                        : ''
                     }`}
                   />
                 </button>
               </th>
-              <th className="w-[62px] px-3 py-3.5 text-center">Упр.</th>
+              <th className="w-[58px] px-2.5 py-3 text-center">Упр.</th>
             </tr>
           </thead>
 
-          <tbody className="divide-y divide-white/[0.06]">
+          <tbody className="divide-y divide-[var(--border-divider)]">
             {items.map((item) => {
               const isHighlighted = highlightedItemId === item.id;
 
@@ -390,28 +417,28 @@ export function MediaTable({
                       id={`row-${item.id}`}
                       className={`group transition-colors ${
                         isHighlighted
-                          ? 'bg-cyan-400/12'
-                          : 'bg-white/[0.015] hover:bg-white/[0.035]'
+                          ? 'bg-[var(--accent-highlight)]'
+                          : 'bg-[var(--bg-row-alt)] hover:bg-[var(--bg-hover)]'
                       }`}
                     >
                       {renderWatchCell(item)}
-                      <td className="px-3 py-3 align-middle">
+                      <td className={`px-3 ${cellPy} align-middle`}>
                         <PosterArtwork
                           title={item.title}
                           posterUrl={firstPart?.posterUrl ?? item.posterUrl}
                           theme={firstPart?.posterTheme ?? item.posterTheme}
-                          size="sm"
+                          size={posterSize}
                           enableHoverPreview
                         />
                       </td>
 
-                      <td className="px-3 py-3 align-middle">
+                      <td className={`px-3 ${cellPy} align-middle`}>
                         <div className="flex items-start gap-2">
                           <button
                             type="button"
                             onClick={() => onToggleSaga(item.id)}
                             aria-expanded={isExpanded}
-                            className="mt-0.5 flex h-6 w-6 shrink-0 items-center justify-center rounded-md border border-white/10 bg-white/[0.04] text-slate-300 transition hover:border-cyan-400/50 hover:text-cyan-200"
+                            className="kh-btn-secondary mt-0.5 flex h-6 w-6 shrink-0 items-center justify-center"
                           >
                             {isExpanded ? (
                               <ChevronDown className="h-4 w-4" />
@@ -421,37 +448,41 @@ export function MediaTable({
                           </button>
 
                           <div className="min-w-0">
-                            <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
+                            <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
                               <button
                                 type="button"
                                 onClick={() => onToggleSaga(item.id)}
-                                className="text-left text-[15px] font-bold text-white transition hover:text-cyan-200"
+                                className={`text-left font-bold text-[var(--text-primary)] transition hover:text-[var(--accent-text)] ${
+                                  compactLayout ? 'text-sm' : 'text-[15px]'
+                                }`}
                               >
                                 {item.title}
                               </button>
-                              <span className="inline-flex items-center gap-1 font-mono-num text-xs text-cyan-300/90">
+                              <span className="inline-flex items-center gap-1 font-mono-num text-xs text-[var(--accent-text)]">
                                 <Layers className="h-3 w-3" />
                                 {pluralizeParts(item.parts.length)}
                               </span>
                             </div>
 
                             {item.genreList.length > 0 && (
-                              <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
-                                {item.genreList.map((genre) => {
+                              <div className="mt-1 flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-[11px] text-[var(--text-muted)]">
+                                {item.genreList.map((genre, idx) => {
                                   const active = activeGenres.includes(genre);
                                   return (
-                                    <button
-                                      key={genre}
-                                      type="button"
-                                      onClick={() => onToggleGenre(genre)}
-                                      className={`rounded-md border px-2 py-0.5 text-[11px] transition ${
-                                        active
-                                          ? 'border-cyan-400/60 bg-cyan-400/15 text-cyan-200'
-                                          : 'border-white/8 bg-white/[0.02] text-slate-400 hover:border-white/20 hover:text-slate-200'
-                                      }`}
-                                    >
-                                      {genre}
-                                    </button>
+                                    <span key={genre} className="inline-flex items-center gap-1.5">
+                                      {idx > 0 && <span className="opacity-45">·</span>}
+                                      <button
+                                        type="button"
+                                        onClick={() => onToggleGenre(genre)}
+                                        className={`transition hover:text-[var(--text-primary)] ${
+                                          active
+                                            ? 'font-semibold text-[var(--accent-text)] underline'
+                                            : ''
+                                        }`}
+                                      >
+                                        {genre}
+                                      </button>
+                                    </span>
                                   );
                                 })}
                               </div>
@@ -462,37 +493,92 @@ export function MediaTable({
 
                       {users.map((user) => {
                         const agg = item.sagaUserAggregates?.[user.id];
+                        const partCommentEntries: CommentTooltipEntry[] = item.parts.flatMap(
+                          (part) => {
+                            const st = part.statuses[user.id];
+                            const text = st?.comment?.trim();
+                            if (!text) return [];
+                            return [
+                              {
+                                label: part.title,
+                                score: st?.score ?? null,
+                                comment: text,
+                              },
+                            ];
+                          },
+                        );
+
                         return (
-                          <td key={user.id} className="px-3 py-3 text-center align-middle">
+                          <td key={user.id} className={`px-2.5 ${cellPy} text-center align-middle`}>
                             {agg && agg.averageScore !== null ? (
                               <button
                                 type="button"
+                                onMouseEnter={(e) => {
+                                  if (partCommentEntries.length === 0) return;
+                                  const rect = e.currentTarget.getBoundingClientRect();
+                                  setHoveredComment({
+                                    user,
+                                    anchorRect: {
+                                      left: rect.left,
+                                      top: rect.top,
+                                      width: rect.width,
+                                      height: rect.height,
+                                    },
+                                    entries: partCommentEntries,
+                                  });
+                                }}
+                                onMouseLeave={() => setHoveredComment(null)}
                                 onClick={() => onToggleSaga(item.id)}
-                                className="inline-flex flex-col items-center rounded-lg border border-white/10 bg-[#141c28]/80 px-2.5 py-1 transition hover:border-cyan-400/40"
+                                className="inline-flex flex-col items-center rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-score)] px-2.5 py-1 transition hover:border-[var(--accent-border)]"
                               >
-                                <span className="inline-flex items-center gap-1 font-mono-num text-xs font-bold text-slate-100">
+                                <span className="inline-flex items-center gap-1 font-mono-num text-xs font-bold text-[var(--text-primary)]">
                                   <UserSignatureIcon
                                     iconType={user.iconType}
                                     accentColor={user.accentColor}
                                     size={12}
                                   />
                                   {agg.averageScore.toFixed(1)}
-                                  {agg.hasEleven && (
-                                    <Flame className="h-3 w-3 text-amber-400" />
+                                  {agg.hasEleven && <Flame className="h-3 w-3 text-amber-400" />}
+                                  {partCommentEntries.length > 0 && (
+                                    <MessageSquareText className="h-3 w-3 text-[var(--accent-text)]" />
                                   )}
                                 </span>
-                                <span className="font-mono-num text-[10px] text-slate-400">
+                                <span className="font-mono-num text-[10px] text-[var(--text-muted)]">
                                   ({agg.ratedCount}/{agg.totalParts})
                                 </span>
                               </button>
+                            ) : partCommentEntries.length > 0 ? (
+                              <button
+                                type="button"
+                                onMouseEnter={(e) => {
+                                  const rect = e.currentTarget.getBoundingClientRect();
+                                  setHoveredComment({
+                                    user,
+                                    anchorRect: {
+                                      left: rect.left,
+                                      top: rect.top,
+                                      width: rect.width,
+                                      height: rect.height,
+                                    },
+                                    entries: partCommentEntries,
+                                  });
+                                }}
+                                onMouseLeave={() => setHoveredComment(null)}
+                                onClick={() => onToggleSaga(item.id)}
+                                className="inline-flex items-center gap-1 rounded-lg border border-[var(--accent-border)] bg-[var(--accent-soft)] px-2 py-1 text-xs text-[var(--accent-text)]"
+                              >
+                                <MessageSquareText className="h-3 w-3" />
+                              </button>
                             ) : (
-                              <span className="font-mono-num text-xs text-slate-500">-</span>
+                              <span className="font-mono-num text-xs text-[var(--text-faint)]">
+                                -
+                              </span>
                             )}
                           </td>
                         );
                       })}
 
-                      <td className="px-3 py-3 text-center align-middle">
+                      <td className={`px-3 ${cellPy} text-center align-middle`}>
                         {renderAverageBadge(item.averageScore, item.hasEleven)}
                       </td>
 
@@ -508,12 +594,12 @@ export function MediaTable({
                             id={`row-${part.id}`}
                             className={`transition-colors ${
                               partHighlighted
-                                ? 'bg-cyan-400/15'
-                                : 'bg-[#090d14]/75 hover:bg-white/[0.03]'
+                                ? 'bg-[var(--accent-highlight)]'
+                                : 'bg-[var(--bg-row-child)] hover:bg-[var(--bg-hover)]'
                             }`}
                           >
                             {renderWatchCell(part, true)}
-                            <td className="py-2.5 pl-6 pr-3 align-middle">
+                            <td className="py-2 pl-6 pr-3 align-middle">
                               <PosterArtwork
                                 title={part.title}
                                 posterUrl={part.posterUrl}
@@ -523,9 +609,9 @@ export function MediaTable({
                               />
                             </td>
 
-                            <td className="px-3 py-2.5 align-middle">
+                            <td className="px-3 py-2 align-middle">
                               <div className="flex flex-wrap items-baseline gap-x-2">
-                                <span className="font-mono-num text-xs text-slate-500">
+                                <span className="font-mono-num text-xs text-[var(--text-faint)]">
                                   {part.partOrder ?? '•'}.
                                 </span>
                                 {isSafeLink(part.externalUrl) ? (
@@ -533,41 +619,43 @@ export function MediaTable({
                                     href={part.externalUrl}
                                     target="_blank"
                                     rel="noopener noreferrer"
-                                    className="inline-flex items-center gap-1 text-sm font-semibold text-slate-100 transition hover:text-cyan-300"
+                                    className="inline-flex items-center gap-1 text-sm font-semibold text-[var(--text-primary)] transition hover:text-[var(--accent-text)]"
                                   >
                                     {part.title}
-                                    <ExternalLink className="h-3 w-3 text-slate-500" />
+                                    <ExternalLink className="h-3 w-3 text-[var(--text-faint)]" />
                                   </a>
                                 ) : (
-                                  <span className="text-sm font-semibold text-slate-100">
+                                  <span className="text-sm font-semibold text-[var(--text-primary)]">
                                     {part.title}
                                   </span>
                                 )}
                                 {part.releaseYear && (
-                                  <span className="font-mono-num text-xs text-slate-500">
+                                  <span className="font-mono-num text-xs text-[var(--text-muted)]">
                                     {part.releaseYear}
                                   </span>
                                 )}
                               </div>
-                              <div className="mt-0.5 flex flex-wrap items-center gap-2 text-xs text-slate-400">
-                                {part.originalTitle && <span>{part.originalTitle}</span>}
-                                {isSafeLink(part.externalUrl) && (
-                                  <a
-                                    href={part.externalUrl}
-                                    target="_blank"
-                                    rel="noopener noreferrer"
-                                    className="inline-flex items-center gap-1 font-mono-num text-[11px] text-slate-400 transition hover:text-cyan-300"
-                                  >
-                                    {formatLinkLabel(part.externalUrl)}
-                                    <ExternalLink className="h-2.5 w-2.5" />
-                                  </a>
-                                )}
-                              </div>
+                              {!compactLayout && (
+                                <div className="mt-0.5 flex flex-wrap items-center gap-2 text-xs text-[var(--text-muted)]">
+                                  {part.originalTitle && <span>{part.originalTitle}</span>}
+                                  {isSafeLink(part.externalUrl) && (
+                                    <a
+                                      href={part.externalUrl}
+                                      target="_blank"
+                                      rel="noopener noreferrer"
+                                      className="inline-flex items-center gap-1 font-mono-num text-[11px] text-[var(--text-muted)] transition hover:text-[var(--accent-text)]"
+                                    >
+                                      {formatLinkLabel(part.externalUrl)}
+                                      <ExternalLink className="h-2.5 w-2.5" />
+                                    </a>
+                                  )}
+                                </div>
+                              )}
                             </td>
 
                             {users.map((user) => renderScoreCell(part, user))}
 
-                            <td className="px-3 py-2.5 text-center align-middle">
+                            <td className="px-3 py-2 text-center align-middle">
                               {renderAverageBadge(part.averageScore, part.hasEleven)}
                             </td>
 
@@ -584,83 +672,127 @@ export function MediaTable({
                   key={item.id}
                   id={`row-${item.id}`}
                   className={`transition-colors ${
-                    isHighlighted ? 'bg-cyan-400/14' : 'hover:bg-white/[0.025]'
+                    isHighlighted
+                      ? 'bg-[var(--accent-highlight)]'
+                      : 'hover:bg-[var(--bg-hover)]'
                   }`}
                 >
                   {renderWatchCell(item)}
-                  <td className="px-3 py-3 align-middle">
+                  <td className={`px-3 ${cellPy} align-middle`}>
                     <PosterArtwork
                       title={item.title}
                       posterUrl={item.posterUrl}
                       theme={item.posterTheme}
-                      size="sm"
+                      size={posterSize}
                       enableHoverPreview
                     />
                   </td>
 
-                  <td className="px-3 py-3 align-middle">
+                  <td className={`px-3 ${cellPy} align-middle`}>
                     <div className="flex flex-wrap items-baseline gap-x-2">
                       {isSafeLink(item.externalUrl) ? (
                         <a
                           href={item.externalUrl}
                           target="_blank"
                           rel="noopener noreferrer"
-                          className="inline-flex items-center gap-1.5 text-[15px] font-bold text-white transition hover:text-cyan-300"
+                          className={`inline-flex items-center gap-1.5 font-bold text-[var(--text-primary)] transition hover:text-[var(--accent-text)] ${
+                            compactLayout ? 'text-sm' : 'text-[15px]'
+                          }`}
                         >
                           {item.title}
-                          <ExternalLink className="h-3.5 w-3.5 text-slate-500" />
+                          <ExternalLink className="h-3.5 w-3.5 text-[var(--text-faint)]" />
                         </a>
                       ) : (
-                        <span className="text-[15px] font-bold text-white">{item.title}</span>
+                        <span
+                          className={`font-bold text-[var(--text-primary)] ${
+                            compactLayout ? 'text-sm' : 'text-[15px]'
+                          }`}
+                        >
+                          {item.title}
+                        </span>
                       )}
                       {item.releaseYear && (
-                        <span className="font-mono-num text-xs text-slate-400">
+                        <span className="font-mono-num text-xs text-[var(--text-muted)]">
                           {item.releaseYear}
                         </span>
                       )}
                     </div>
 
-                    <div className="mt-0.5 flex flex-wrap items-center gap-x-2.5 gap-y-1 text-xs text-slate-400">
-                      {item.originalTitle && <span>{item.originalTitle}</span>}
-                      {isSafeLink(item.externalUrl) && (
-                        <a
-                          href={item.externalUrl}
-                          target="_blank"
-                          rel="noopener noreferrer"
-                          className="inline-flex items-center gap-1 rounded border border-white/10 bg-white/[0.02] px-1.5 py-0.5 font-mono-num text-[11px] text-slate-300 transition hover:border-cyan-400/40 hover:text-cyan-200"
-                        >
-                          {formatLinkLabel(item.externalUrl)}
-                          <ExternalLink className="h-2.5 w-2.5" />
-                        </a>
-                      )}
-                    </div>
-
-                    {item.genreList.length > 0 && (
-                      <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
-                        {item.genreList.map((genre) => {
+                    {compactLayout ? (
+                      <div className="mt-0.5 flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-[11px] text-[var(--text-muted)]">
+                        {item.originalTitle && (
+                          <span className="truncate max-w-[200px]">{item.originalTitle}</span>
+                        )}
+                        {item.originalTitle && item.genreList.length > 0 && (
+                          <span className="opacity-40">·</span>
+                        )}
+                        {item.genreList.slice(0, 4).map((genre, idx) => {
                           const active = activeGenres.includes(genre);
                           return (
-                            <button
-                              key={genre}
-                              type="button"
-                              onClick={() => onToggleGenre(genre)}
-                              className={`rounded-md border px-2 py-0.5 text-[11px] transition ${
-                                active
-                                  ? 'border-cyan-400/60 bg-cyan-400/15 text-cyan-200'
-                                  : 'border-white/8 bg-white/[0.02] text-slate-400 hover:border-white/20 hover:text-slate-200'
-                              }`}
-                            >
-                              {genre}
-                            </button>
+                            <span key={genre} className="inline-flex items-center gap-1.5">
+                              {idx > 0 && <span className="opacity-40">·</span>}
+                              <button
+                                type="button"
+                                onClick={() => onToggleGenre(genre)}
+                                className={`transition hover:text-[var(--text-primary)] ${
+                                  active
+                                    ? 'font-semibold text-[var(--accent-text)] underline'
+                                    : ''
+                                }`}
+                              >
+                                {genre}
+                              </button>
+                            </span>
                           );
                         })}
                       </div>
+                    ) : (
+                      <>
+                        <div className="mt-0.5 flex flex-wrap items-center gap-x-2.5 gap-y-1 text-xs text-[var(--text-muted)]">
+                          {item.originalTitle && <span>{item.originalTitle}</span>}
+                          {isSafeLink(item.externalUrl) && (
+                            <a
+                              href={item.externalUrl}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              className="inline-flex items-center gap-1 font-mono-num text-[11px] text-[var(--text-muted)] transition hover:text-[var(--accent-text)]"
+                            >
+                              {formatLinkLabel(item.externalUrl)}
+                              <ExternalLink className="h-2.5 w-2.5" />
+                            </a>
+                          )}
+                        </div>
+
+                        {item.genreList.length > 0 && (
+                          <div className="mt-1 flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-[11px] text-[var(--text-muted)]">
+                            {item.genreList.map((genre, idx) => {
+                              const active = activeGenres.includes(genre);
+                              return (
+                                <span key={genre} className="inline-flex items-center gap-1.5">
+                                  {idx > 0 && <span className="opacity-45">·</span>}
+                                  <button
+                                    type="button"
+                                    onClick={() => onToggleGenre(genre)}
+                                    className={`transition hover:text-[var(--text-primary)] ${
+                                      active
+                                        ? 'font-semibold text-[var(--accent-text)] underline'
+                                        : ''
+                                    }`}
+                                  >
+                                    {genre}
+                                  </button>
+                                </span>
+                              );
+                            })}
+                          </div>
+                        )}
+                      </>
                     )}
                   </td>
 
                   {users.map((user) => renderScoreCell(item, user))}
 
-                  <td className="px-3 py-3 text-center align-middle">
+                  <td className={`px-3 ${cellPy} text-center align-middle`}>
                     {renderAverageBadge(item.averageScore, item.hasEleven)}
                   </td>
 
@@ -671,8 +803,14 @@ export function MediaTable({
           </tbody>
         </table>
       </div>
-      {/* Always extend table backdrop by ~2 rows below the list */}
-      <div className="h-44 border-t border-white/[0.05]" aria-hidden="true" />
+      <div className="h-28 border-t border-[var(--border-divider)]" aria-hidden="true" />
+      {hoveredComment && !openCell && (
+        <CommentTooltip
+          user={hoveredComment.user}
+          anchorRect={hoveredComment.anchorRect}
+          entries={hoveredComment.entries}
+        />
+      )}
     </div>
   );
 }

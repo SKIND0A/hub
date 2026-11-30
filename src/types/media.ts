@@ -1,4 +1,4 @@
-export type MediaCategory = 'MOVIE' | 'SERIES' | 'ANIME' | 'GAME' | 'BOOK';
+export type MediaCategory = 'MOVIE' | 'SERIES' | 'ANIME' | 'CARTOON' | 'GAME' | 'BOOK';
 
 export type IconType =
   | 'green_check_box'
@@ -49,7 +49,7 @@ export interface MediaItemWithDetails {
   genres: string;
   genreList: string[];
   createdAt: string;
-  statuses: Record<string, { score: number | null; watched: boolean }>;
+  statuses: Record<string, { score: number | null; watched: boolean; comment: string | null }>;
   averageScore: number | null;
   ratedCount: number;
   hasEleven: boolean;
@@ -120,7 +120,7 @@ export interface MetadataLookupResult {
   kpRating: number | null;
   category: MediaCategory;
   matchProbability: number;
-  source: 'kinopoisk_api' | 'builtin_catalog' | 'url_parser';
+  source: 'wikidata_parser' | 'kinopoisk_api' | 'builtin_catalog' | 'url_parser';
   sagaName: string | null;
   sagaParts: MetadataPartSuggestion[];
 }
@@ -137,6 +137,7 @@ export const CATEGORY_LIST: CategoryMeta[] = [
   { id: 'MOVIE', slug: 'movies', label: 'Фильмы', addButtonLabel: 'Добавить фильм', singular: 'фильм' },
   { id: 'SERIES', slug: 'series', label: 'Сериалы', addButtonLabel: 'Добавить сериал', singular: 'сериал' },
   { id: 'ANIME', slug: 'anime', label: 'Аниме', addButtonLabel: 'Добавить аниме', singular: 'аниме' },
+  { id: 'CARTOON', slug: 'cartoons', label: 'Мульты', addButtonLabel: 'Добавить мульт', singular: 'мульт' },
   { id: 'GAME', slug: 'games', label: 'Игры', addButtonLabel: 'Добавить игру', singular: 'игру' },
   { id: 'BOOK', slug: 'books', label: 'Книги', addButtonLabel: 'Добавить книгу', singular: 'книгу' },
 ];

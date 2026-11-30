@@ -48,6 +48,7 @@ interface StatusRow {
   media_item_id: string;
   score: number | null;
   watched: number;
+  comment: string | null;
   updated_at: string;
 }
 
@@ -89,6 +90,7 @@ function mapStatusRow(row: StatusRow): UserStatus {
     mediaItemId: row.media_item_id,
     score: row.score,
     watched: row.watched === 1,
+    comment: row.comment ?? null,
     updatedAt: row.updated_at,
   };
 }
@@ -230,20 +232,40 @@ export class SqliteMediaRepository implements MediaRepository {
     return rows.map(mapStatusRow);
   }
 
-  upsertStatus(userId: string, mediaItemId: string, score: number | null): UserStatus {
+  upsertStatus(
+    userId: string,
+    mediaItemId: string,
+    score: number | null,
+    comment?: string | null,
+  ): UserStatus {
     const watched = score !== null ? 1 : 0;
     const id = `st_${crypto.randomBytes(8).toString('hex')}`;
 
-    this.db
-      .prepare(
-        `INSERT INTO user_statuses (id, user_id, media_item_id, score, watched, updated_at)
-         VALUES (?, ?, ?, ?, ?, datetime('now'))
-         ON CONFLICT(user_id, media_item_id) DO UPDATE SET
-           score = excluded.score,
-           watched = excluded.watched,
-           updated_at = datetime('now')`,
-      )
-      .run(id, userId, mediaItemId, score, watched);
+    if (comment === undefined) {
+      this.db
+        .prepare(
+          `INSERT INTO user_statuses (id, user_id, media_item_id, score, watched, updated_at)
+           VALUES (?, ?, ?, ?, ?, datetime('now'))
+           ON CONFLICT(user_id, media_item_id) DO UPDATE SET
+             score = excluded.score,
+             watched = excluded.watched,
+             updated_at = datetime('now')`,
+        )
+        .run(id, userId, mediaItemId, score, watched);
+    } else {
+      const normalized = comment && comment.trim() ? comment.trim() : null;
+      this.db
+        .prepare(
+          `INSERT INTO user_statuses (id, user_id, media_item_id, score, watched, comment, updated_at)
+           VALUES (?, ?, ?, ?, ?, ?, datetime('now'))
+           ON CONFLICT(user_id, media_item_id) DO UPDATE SET
+             score = excluded.score,
+             watched = excluded.watched,
+             comment = excluded.comment,
+             updated_at = datetime('now')`,
+        )
+        .run(id, userId, mediaItemId, score, watched, normalized);
+    }
 
     const row = this.db
       .prepare('SELECT * FROM user_statuses WHERE user_id = ? AND media_item_id = ?')

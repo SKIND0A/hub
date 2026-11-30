@@ -1,3 +1,4 @@
+import fs from 'fs';
 import express, { type NextFunction, type Request, type Response } from 'express';
 import { z } from 'zod';
 import {
@@ -7,7 +8,7 @@ import {
   type MediaCategory,
   type PublicUser,
 } from '../../domain/entities.js';
-import { AppError, type AuthUseCase } from '../../usecase/authUseCase.js';
+import { ADMIN_USERNAME, AppError, type AuthUseCase } from '../../usecase/authUseCase.js';
 import type { MediaUseCase } from '../../usecase/mediaUseCase.js';
 
 const SESSION_COOKIE_NAME = 'kinohub_session';
@@ -44,6 +45,7 @@ const createMediaSchema = z.object({
   posterUrl: z.string().max(1000).nullable().optional(),
   posterTheme: z.enum(POSTER_THEMES).optional(),
   initialScore: z.number().int().min(1).max(11).nullable().optional(),
+  initialComment: z.string().max(500).nullable().optional(),
   addAsSaga: z.boolean().optional(),
   sagaName: z.string().max(200).nullable().optional(),
   sagaParts: z
@@ -66,6 +68,7 @@ const createMediaSchema = z.object({
 const scoreSchema = z.object({
   userId: z.string().min(1).max(64).optional(),
   score: z.number().int().min(1).max(11).nullable(),
+  comment: z.string().max(500).nullable().optional(),
 });
 
 function setSessionCookie(res: Response, token: string): void {
@@ -124,6 +127,10 @@ function parseCategoryParam(raw: unknown): MediaCategory {
     MOVIE: 'MOVIE',
     SERIES: 'SERIES',
     ANIME: 'ANIME',
+    CARTOON: 'CARTOON',
+    CARTOONS: 'CARTOON',
+    MULT: 'CARTOON',
+    MULTS: 'CARTOON',
     GAMES: 'GAME',
     GAME: 'GAME',
     BOOKS: 'BOOK',
@@ -135,6 +142,7 @@ function parseCategoryParam(raw: unknown): MediaCategory {
 export function createApiRouter(
   authUseCase: AuthUseCase,
   mediaUseCase: MediaUseCase,
+  createSnapshot?: () => string,
 ): express.Router {
   const router = express.Router();
 
@@ -261,6 +269,30 @@ export function createApiRouter(
     }
   });
 
+  // Admin single-file SQLite database backup download
+  router.get('/admin/database/download', requireAuth, (req: AuthenticatedRequest, res, next) => {
+    try {
+      if (req.currentUser!.username.toLowerCase() !== ADMIN_USERNAME) {
+        throw new AppError('Доступно только администратору клуба (@serega)', 403);
+      }
+      if (!createSnapshot) {
+        throw new AppError('Экспорт базы данных не настроен', 501);
+      }
+      const snapshotPath = createSnapshot();
+      res.setHeader('Content-Type', 'application/x-sqlite3');
+      res.download(snapshotPath, 'sqlite.db', (err) => {
+        fs.unlink(snapshotPath, () => {
+          // Best-effort cleanup of temp snapshot
+        });
+        if (err && !res.headersSent) {
+          next(err);
+        }
+      });
+    } catch (err) {
+      next(err);
+    }
+  });
+
   // Protected Hub & Media routes
   router.get('/hub', requireAuth, (_req, res) => {
     res.json(mediaUseCase.getHubOverview());
@@ -293,7 +325,12 @@ export function createApiRouter(
         return;
       }
       const targetUserId = parsed.data.userId || req.currentUser!.id;
-      mediaUseCase.setScore(req.params.id, targetUserId, parsed.data.score);
+      mediaUseCase.setScore(
+        req.params.id,
+        targetUserId,
+        parsed.data.score,
+        parsed.data.comment,
+      );
       res.json({ ok: true });
     } catch (err) {
       next(err);
@@ -323,6 +360,49 @@ export function createApiRouter(
 
   router.get('/metadata/lookup', requireAuth, handleLookup);
   router.get('/kinopoisk', requireAuth, handleLookup);
+
+  router.get('/metadata/sequels', requireAuth, async (req: Request, res: Response, next: NextFunction) => {
+    try {
+      const externalId = typeof req.query.externalId === 'string' ? req.query.externalId.trim() : '';
+      if (!/^\d{1,12}$/.test(externalId)) {
+        res.json({ sagaName: null, sagaParts: [] });
+        return;
+      }
+      const title =
+        typeof req.query.title === 'string' ? req.query.title.trim().slice(0, 200) : '';
+      const originalTitle =
+        typeof req.query.originalTitle === 'string' && req.query.originalTitle.trim()
+          ? req.query.originalTitle.trim().slice(0, 200)
+          : null;
+      const yearRaw =
+        typeof req.query.releaseYear === 'string' ? parseInt(req.query.releaseYear, 10) : NaN;
+      const releaseYear = Number.isFinite(yearRaw) && yearRaw >= 1880 && yearRaw <= 2100 ? yearRaw : null;
+      const posterUrl =
+        typeof req.query.posterUrl === 'string' && req.query.posterUrl.trim()
+          ? req.query.posterUrl.trim().slice(0, 1000)
+          : null;
+      const genresRaw = typeof req.query.genres === 'string' ? req.query.genres : '';
+      const genres = genresRaw
+        .split(',')
+        .map((g) => g.trim())
+        .filter(Boolean)
+        .slice(0, 6);
+      const isSeries = req.query.isSeries === '1' || req.query.isSeries === 'true';
+
+      const payload = await mediaUseCase.lookupSequels({
+        externalId,
+        title: title || `Кинопоиск #${externalId}`,
+        originalTitle,
+        releaseYear,
+        posterUrl,
+        genres,
+        isSeries,
+      });
+      res.json(payload);
+    } catch (err) {
+      next(err);
+    }
+  });
 
   // Error handler
   router.use((err: unknown, _req: Request, res: Response, _next: NextFunction) => {

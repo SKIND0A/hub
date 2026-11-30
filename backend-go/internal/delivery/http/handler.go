@@ -8,6 +8,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 
 	"github.com/SKIND0A/content_hub/backend-go/internal/domain"
@@ -21,13 +22,19 @@ type ctxKey string
 const currentUserKey ctxKey = "currentUser"
 
 type Handler struct {
-	auth      *usecase.AuthUseCase
-	media     *usecase.MediaUseCase
-	staticDir string
+	auth           *usecase.AuthUseCase
+	media          *usecase.MediaUseCase
+	staticDir      string
+	createSnapshot func(ctx context.Context) (string, error)
 }
 
-func NewHandler(auth *usecase.AuthUseCase, media *usecase.MediaUseCase, staticDir string) http.Handler {
-	h := &Handler{auth: auth, media: media, staticDir: staticDir}
+func NewHandler(
+	auth *usecase.AuthUseCase,
+	media *usecase.MediaUseCase,
+	staticDir string,
+	createSnapshot func(ctx context.Context) (string, error),
+) http.Handler {
+	h := &Handler{auth: auth, media: media, staticDir: staticDir, createSnapshot: createSnapshot}
 	mux := http.NewServeMux()
 
 	mux.HandleFunc("GET /api/health", func(w http.ResponseWriter, r *http.Request) {
@@ -41,6 +48,7 @@ func NewHandler(auth *usecase.AuthUseCase, media *usecase.MediaUseCase, staticDi
 	mux.Handle("POST /api/admin/users", h.requireAuth(http.HandlerFunc(h.handleAdminCreateUser)))
 	mux.Handle("PUT /api/admin/users/{id}/password", h.requireAuth(http.HandlerFunc(h.handleAdminSetPassword)))
 	mux.Handle("DELETE /api/admin/users/{id}", h.requireAuth(http.HandlerFunc(h.handleAdminDeleteUser)))
+	mux.Handle("GET /api/admin/database/download", h.requireAuth(http.HandlerFunc(h.handleAdminDownloadDatabase)))
 
 	mux.Handle("GET /api/hub", h.requireAuth(http.HandlerFunc(h.handleHub)))
 	mux.Handle("GET /api/media", h.requireAuth(http.HandlerFunc(h.handleListMedia)))
@@ -48,6 +56,7 @@ func NewHandler(auth *usecase.AuthUseCase, media *usecase.MediaUseCase, staticDi
 	mux.Handle("PUT /api/media/{id}/score", h.requireAuth(http.HandlerFunc(h.handleSetScore)))
 	mux.Handle("DELETE /api/media/{id}", h.requireAuth(http.HandlerFunc(h.handleDeleteMedia)))
 	mux.Handle("GET /api/metadata/lookup", h.requireAuth(http.HandlerFunc(h.handleLookup)))
+	mux.Handle("GET /api/metadata/sequels", h.requireAuth(http.HandlerFunc(h.handleSequels)))
 	mux.Handle("GET /api/kinopoisk", h.requireAuth(http.HandlerFunc(h.handleLookup)))
 
 	if staticDir != "" {
@@ -258,19 +267,28 @@ func (h *Handler) handleCreateMedia(w http.ResponseWriter, r *http.Request) {
 
 func (h *Handler) handleSetScore(w http.ResponseWriter, r *http.Request) {
 	user := r.Context().Value(currentUserKey).(*domain.PublicUser)
-	var body struct {
-		UserID string `json:"userId"`
-		Score  *int   `json:"score"`
-	}
-	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<20)).Decode(&body); err != nil {
+	var rawMap map[string]json.RawMessage
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<20)).Decode(&rawMap); err != nil {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "Некорректный JSON"})
 		return
 	}
-	targetUserID := body.UserID
+	var targetUserID string
+	if raw, ok := rawMap["userId"]; ok {
+		_ = json.Unmarshal(raw, &targetUserID)
+	}
 	if strings.TrimSpace(targetUserID) == "" {
 		targetUserID = user.ID
 	}
-	if err := h.media.SetScore(r.Context(), r.PathValue("id"), targetUserID, body.Score); err != nil {
+	var score *int
+	if raw, ok := rawMap["score"]; ok {
+		_ = json.Unmarshal(raw, &score)
+	}
+	var comment *string
+	_, hasComment := rawMap["comment"]
+	if hasComment {
+		_ = json.Unmarshal(rawMap["comment"], &comment)
+	}
+	if err := h.media.SetScore(r.Context(), r.PathValue("id"), targetUserID, score, comment, hasComment); err != nil {
 		writeError(w, err)
 		return
 	}
@@ -297,6 +315,77 @@ func (h *Handler) handleLookup(w http.ResponseWriter, r *http.Request) {
 		"results":       results,
 		"apiConfigured": apiConfigured,
 	})
+}
+
+func (h *Handler) handleSequels(w http.ResponseWriter, r *http.Request) {
+	q := r.URL.Query()
+	externalID := strings.TrimSpace(q.Get("externalId"))
+	if externalID == "" {
+		writeJSON(w, http.StatusOK, domain.SequelsLookupResult{SagaParts: []domain.MetadataPartSuggestion{}})
+		return
+	}
+	title := strings.TrimSpace(q.Get("title"))
+	if title == "" {
+		title = "Кинопоиск #" + externalID
+	}
+	var origTitle *string
+	if v := strings.TrimSpace(q.Get("originalTitle")); v != "" {
+		origTitle = &v
+	}
+	var releaseYear *int
+	if y, err := strconv.Atoi(strings.TrimSpace(q.Get("releaseYear"))); err == nil && y >= 1880 && y <= 2100 {
+		releaseYear = &y
+	}
+	var posterURL *string
+	if v := strings.TrimSpace(q.Get("posterUrl")); v != "" {
+		posterURL = &v
+	}
+	var genres []string
+	if rawG := q.Get("genres"); rawG != "" {
+		for _, g := range strings.Split(rawG, ",") {
+			if clean := strings.TrimSpace(g); clean != "" && len(genres) < 6 {
+				genres = append(genres, clean)
+			}
+		}
+	}
+	isSeries := q.Get("isSeries") == "1" || q.Get("isSeries") == "true"
+
+	res, err := h.media.LookupSequels(r.Context(), domain.SequelsLookupInput{
+		ExternalID:    externalID,
+		Title:         title,
+		OriginalTitle: origTitle,
+		ReleaseYear:   releaseYear,
+		PosterURL:     posterURL,
+		Genres:        genres,
+		IsSeries:      isSeries,
+	})
+	if err != nil {
+		writeError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, res)
+}
+
+func (h *Handler) handleAdminDownloadDatabase(w http.ResponseWriter, r *http.Request) {
+	actor, ok := r.Context().Value(currentUserKey).(domain.PublicUser)
+	if !ok || strings.ToLower(actor.Username) != "serega" {
+		writeJSON(w, http.StatusForbidden, map[string]string{"error": "Доступно только администратору клуба (@serega)"})
+		return
+	}
+	if h.createSnapshot == nil {
+		writeJSON(w, http.StatusNotImplemented, map[string]string{"error": "Экспорт базы данных не настроен"})
+		return
+	}
+	snapshotPath, err := h.createSnapshot(r.Context())
+	if err != nil {
+		writeError(w, err)
+		return
+	}
+	defer os.Remove(snapshotPath)
+
+	w.Header().Set("Content-Type", "application/x-sqlite3")
+	w.Header().Set("Content-Disposition", `attachment; filename="sqlite.db"`)
+	http.ServeFile(w, r, snapshotPath)
 }
 
 func (h *Handler) serveSPA(w http.ResponseWriter, r *http.Request) {

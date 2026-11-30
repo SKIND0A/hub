@@ -16,6 +16,8 @@ import {
 import type {
   MediaRepository,
   MetadataProvider,
+  SequelsLookupInput,
+  SequelsLookupResult,
   UserRepository,
 } from '../domain/ports.js';
 import { AppError } from './authUseCase.js';
@@ -31,6 +33,7 @@ export interface CreateMediaCommand {
   posterUrl?: string | null;
   posterTheme?: PosterTheme;
   initialScore?: number | null;
+  initialComment?: string | null;
   addAsSaga?: boolean;
   sagaName?: string | null;
   sagaParts?: Array<{
@@ -270,14 +273,18 @@ export class MediaUseCase {
         }
       }
 
-      if (
+      const initialComment = cmd.initialComment?.trim() || null;
+      const hasInitialScore =
         typeof cmd.initialScore === 'number' &&
         cmd.initialScore >= 1 &&
-        cmd.initialScore <= 11
-      ) {
-        if (matchedPartId) {
-          this.mediaRepo.upsertStatus(actorUserId, matchedPartId, cmd.initialScore);
-        }
+        cmd.initialScore <= 11;
+      if ((hasInitialScore || initialComment) && matchedPartId) {
+        this.mediaRepo.upsertStatus(
+          actorUserId,
+          matchedPartId,
+          hasInitialScore ? cmd.initialScore! : null,
+          initialComment,
+        );
       }
 
       return { createdId: sagaId, isSaga: true };
@@ -314,12 +321,18 @@ export class MediaUseCase {
       genres: cleanGenres,
     });
 
-    if (
+    const initialComment = cmd.initialComment?.trim() || null;
+    const hasInitialScore =
       typeof cmd.initialScore === 'number' &&
       cmd.initialScore >= 1 &&
-      cmd.initialScore <= 11
-    ) {
-      this.mediaRepo.upsertStatus(actorUserId, mediaId, cmd.initialScore);
+      cmd.initialScore <= 11;
+    if (hasInitialScore || initialComment) {
+      this.mediaRepo.upsertStatus(
+        actorUserId,
+        mediaId,
+        hasInitialScore ? cmd.initialScore! : null,
+        initialComment,
+      );
     }
 
     return { createdId: mediaId, isSaga: false };
@@ -329,6 +342,7 @@ export class MediaUseCase {
     mediaItemId: string,
     targetUserId: string,
     score: number | null,
+    comment?: string | null,
   ): void {
     const item = this.mediaRepo.findById(mediaItemId);
     if (!item) {
@@ -347,7 +361,9 @@ export class MediaUseCase {
       throw new AppError('Оценка должна быть целым числом от 1 до 11', 400);
     }
 
-    this.mediaRepo.upsertStatus(targetUserId, mediaItemId, score);
+    const normalizedComment =
+      comment === undefined ? undefined : comment?.trim().slice(0, 500) || null;
+    this.mediaRepo.upsertStatus(targetUserId, mediaItemId, score, normalizedComment);
   }
 
   deleteMedia(mediaItemId: string): void {
@@ -362,5 +378,9 @@ export class MediaUseCase {
     category: MediaCategory,
   ): Promise<{ results: MetadataLookupResult[]; apiConfigured: boolean }> {
     return this.metadataProvider.lookup(query, category);
+  }
+
+  async lookupSequels(input: SequelsLookupInput): Promise<SequelsLookupResult> {
+    return this.metadataProvider.lookupSequels(input);
   }
 }

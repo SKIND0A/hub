@@ -10,17 +10,19 @@ import (
 type MediaCategory string
 
 const (
-	CategoryMovie  MediaCategory = "MOVIE"
-	CategorySeries MediaCategory = "SERIES"
-	CategoryAnime  MediaCategory = "ANIME"
-	CategoryGame   MediaCategory = "GAME"
-	CategoryBook   MediaCategory = "BOOK"
+	CategoryMovie   MediaCategory = "MOVIE"
+	CategorySeries  MediaCategory = "SERIES"
+	CategoryAnime   MediaCategory = "ANIME"
+	CategoryCartoon MediaCategory = "CARTOON"
+	CategoryGame    MediaCategory = "GAME"
+	CategoryBook    MediaCategory = "BOOK"
 )
 
 var AllCategories = []MediaCategory{
 	CategoryMovie,
 	CategorySeries,
 	CategoryAnime,
+	CategoryCartoon,
 	CategoryGame,
 	CategoryBook,
 }
@@ -33,6 +35,8 @@ func ParseCategory(raw string) MediaCategory {
 		return CategorySeries
 	case "ANIME":
 		return CategoryAnime
+	case "CARTOON", "CARTOONS", "MULT", "MULTS":
+		return CategoryCartoon
 	case "GAME", "GAMES":
 		return CategoryGame
 	case "BOOK", "BOOKS":
@@ -73,12 +77,13 @@ func (u User) ToPublic() PublicUser {
 }
 
 type UserStatus struct {
-	ID          string `json:"id"`
-	UserID      string `json:"userId"`
-	MediaItemID string `json:"mediaItemId"`
-	Score       *int   `json:"score"`
-	Watched     bool   `json:"watched"`
-	UpdatedAt   string `json:"updatedAt"`
+	ID          string  `json:"id"`
+	UserID      string  `json:"userId"`
+	MediaItemID string  `json:"mediaItemId"`
+	Score       *int    `json:"score"`
+	Watched     bool    `json:"watched"`
+	Comment     *string `json:"comment"`
+	UpdatedAt   string  `json:"updatedAt"`
 }
 
 type MediaItem struct {
@@ -99,8 +104,9 @@ type MediaItem struct {
 }
 
 type StatusBadge struct {
-	Score   *int `json:"score"`
-	Watched bool `json:"watched"`
+	Score   *int    `json:"score"`
+	Watched bool    `json:"watched"`
+	Comment *string `json:"comment"`
 }
 
 type SagaUserAggregate struct {
@@ -233,9 +239,10 @@ func ComputeItemDetails(
 			statusMap[u.ID] = StatusBadge{
 				Score:   st.Score,
 				Watched: st.Watched || st.Score != nil,
+				Comment: st.Comment,
 			}
 		} else {
-			statusMap[u.ID] = StatusBadge{Score: nil, Watched: false}
+			statusMap[u.ID] = StatusBadge{Score: nil, Watched: false, Comment: nil}
 		}
 	}
 

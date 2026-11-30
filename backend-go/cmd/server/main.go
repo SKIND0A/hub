@@ -30,7 +30,7 @@ func main() {
 
 	hasher := auth.NewBcryptHasher(10)
 	tokens := auth.NewJWTService(os.Getenv("JWT_SECRET"), 30*24*time.Hour)
-	kpClient := kinopoisk.NewClient(os.Getenv("KINOPOISK_API_KEY"))
+	kpClient := kinopoisk.NewClient(os.Getenv("KINOPOISK_API_KEY"), store)
 
 	authUC := usecase.NewAuthUseCase(store, hasher, tokens, os.Getenv("INVITE_CODE"))
 	mediaUC := usecase.NewMediaUseCase(store.Media(), store, kpClient)
@@ -39,7 +39,7 @@ func main() {
 	if staticDir == "" {
 		staticDir = "./dist"
 	}
-	handler := httpdelivery.NewHandler(authUC, mediaUC, staticDir)
+	handler := httpdelivery.NewHandler(authUC, mediaUC, staticDir, store.CreateSnapshot)
 
 	srv := &http.Server{
 		Addr:              "0.0.0.0:" + port,

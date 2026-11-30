@@ -118,7 +118,7 @@ export function ManageUsersModal({
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4 backdrop-blur-md"
+      className="fixed inset-0 z-50 flex items-center justify-center bg-[var(--bg-overlay)] p-4 backdrop-blur-md"
       role="dialog"
       aria-modal="true"
       aria-label="Управление аккаунтами"
@@ -126,13 +126,13 @@ export function ManageUsersModal({
         if (e.target === e.currentTarget) onClose();
       }}
     >
-      <div className="glass-surface flex max-h-[90vh] w-full max-w-[620px] flex-col overflow-hidden rounded-2xl shadow-2xl shadow-black/80">
-        <div className="flex items-center justify-between border-b border-white/10 px-6 py-4">
+      <div className="glass-surface flex max-h-[90vh] w-full max-w-[620px] flex-col overflow-hidden bg-[var(--bg-surface-solid)] shadow-2xl">
+        <div className="flex items-center justify-between border-b border-[var(--border-subtle)] px-6 py-4">
           <div>
-            <h2 className="text-lg font-extrabold tracking-tight text-white">
+            <h2 className="text-lg font-extrabold tracking-tight text-[var(--text-primary)]">
               Аккаунты клуба
             </h2>
-            <p className="text-xs text-slate-400">
+            <p className="text-xs text-[var(--text-muted)]">
               Назначайте ники и пароли участникам вручную
             </p>
           </div>
@@ -140,27 +140,27 @@ export function ManageUsersModal({
             type="button"
             onClick={onClose}
             aria-label="Закрыть окно"
-            className="flex h-8 w-8 items-center justify-center rounded-lg border border-white/10 bg-white/[0.03] text-slate-400 transition hover:border-white/25 hover:text-white"
+            className="kh-btn-secondary flex h-8 w-8 items-center justify-center"
           >
             <X className="h-4 w-4" />
           </button>
         </div>
 
-        <div className="overflow-y-auto px-6 py-5 space-y-6">
+        <div className="space-y-6 overflow-y-auto px-6 py-5">
           {error && (
-            <div className="rounded-xl border border-rose-500/35 bg-rose-500/10 px-3.5 py-2.5 text-xs font-medium text-rose-200">
+            <div className="rounded-xl border border-[var(--danger-border)] bg-[var(--danger-bg)] px-3.5 py-2.5 text-xs font-medium text-[var(--danger-text)]">
               {error}
             </div>
           )}
           {successMsg && (
-            <div className="rounded-xl border border-emerald-500/35 bg-emerald-500/10 px-3.5 py-2.5 text-xs font-medium text-emerald-200">
+            <div className="rounded-xl border border-[var(--success-border)] bg-[var(--success-bg)] px-3.5 py-2.5 text-xs font-medium text-[var(--success-text)]">
               {successMsg}
             </div>
           )}
 
           {/* Existing Users & Password Assignment */}
           <div>
-            <h3 className="mb-2.5 text-xs font-semibold text-slate-300">
+            <h3 className="mb-2.5 text-xs font-semibold text-[var(--text-secondary)]">
               Текущие участники ({users.length})
             </h3>
             <div className="space-y-2">
@@ -170,12 +170,9 @@ export function ManageUsersModal({
                 const isConfirmDelete = confirmDeleteId === u.id;
 
                 return (
-                  <div
-                    key={u.id}
-                    className="rounded-xl border border-white/10 bg-[#0b1018]/80 px-3.5 py-2.5"
-                  >
+                  <div key={u.id} className="kh-panel px-3.5 py-2.5">
                     <div className="flex flex-wrap items-center justify-between gap-2">
-                      <div className="flex items-center gap-2.5 min-w-0">
+                      <div className="flex min-w-0 items-center gap-2.5">
                         <UserSignatureIcon
                           iconType={u.iconType}
                           accentColor={u.accentColor}
@@ -183,14 +180,14 @@ export function ManageUsersModal({
                         />
                         <div className="min-w-0">
                           <div className="flex items-center gap-2">
-                            <span className="truncate text-sm font-semibold text-white">
+                            <span className="truncate text-sm font-semibold text-[var(--text-primary)]">
                               {u.displayName}
                             </span>
-                            <span className="font-mono-num text-xs text-slate-400">
+                            <span className="font-mono-num text-xs text-[var(--text-muted)]">
                               @{u.username}
                             </span>
                             {isAdmin && (
-                              <span className="text-[11px] font-medium text-cyan-300">
+                              <span className="text-[11px] font-medium text-[var(--accent-text)]">
                                 · админ
                               </span>
                             )}
@@ -206,7 +203,7 @@ export function ManageUsersModal({
                             setNewPassValue('');
                             setError(null);
                           }}
-                          className="inline-flex items-center gap-1 rounded-lg border border-white/10 bg-white/[0.03] px-2.5 py-1.5 text-xs font-medium text-slate-300 transition hover:border-cyan-400/50 hover:text-cyan-200 whitespace-nowrap"
+                          className="kh-btn-secondary inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-medium whitespace-nowrap"
                         >
                           <KeyRound className="h-3.5 w-3.5" />
                           Пароль
@@ -220,7 +217,7 @@ export function ManageUsersModal({
                                 disabled={busy}
                                 onClick={() => void handleDelete(u.id)}
                                 aria-label="Подтвердить удаление"
-                                className="rounded-lg border border-rose-400/50 bg-rose-500/20 p-1.5 text-rose-200 hover:bg-rose-500/35"
+                                className="rounded-lg border border-[var(--danger-border)] bg-[var(--danger-bg)] p-1.5 text-[var(--danger-text)] hover:brightness-110"
                               >
                                 <Check className="h-3.5 w-3.5" />
                               </button>
@@ -228,7 +225,7 @@ export function ManageUsersModal({
                                 type="button"
                                 onClick={() => setConfirmDeleteId(null)}
                                 aria-label="Отменить удаление"
-                                className="rounded-lg border border-white/10 bg-white/[0.04] p-1.5 text-slate-400 hover:text-white"
+                                className="kh-btn-secondary p-1.5"
                               >
                                 <X className="h-3.5 w-3.5" />
                               </button>
@@ -238,7 +235,7 @@ export function ManageUsersModal({
                               type="button"
                               onClick={() => setConfirmDeleteId(u.id)}
                               aria-label={`Удалить ${u.displayName}`}
-                              className="rounded-lg border border-white/10 bg-white/[0.03] p-1.5 text-slate-400 transition hover:border-rose-400/40 hover:text-rose-300"
+                              className="kh-btn-secondary p-1.5 hover:border-[var(--danger-border)] hover:text-[var(--danger-icon)]"
                             >
                               <Trash2 className="h-3.5 w-3.5" />
                             </button>
@@ -247,19 +244,19 @@ export function ManageUsersModal({
                     </div>
 
                     {isEditingPass && (
-                      <div className="mt-3 flex items-center gap-2 border-t border-white/8 pt-2.5">
+                      <div className="mt-3 flex items-center gap-2 border-t border-[var(--border-divider)] pt-2.5">
                         <input
                           type="password"
                           value={newPassValue}
                           onChange={(e) => setNewPassValue(e.target.value)}
                           placeholder="Новый пароль (от 4 символов)"
-                          className="flex-1 rounded-lg border border-white/10 bg-[#0d1118] px-3 py-1.5 text-xs text-white placeholder-slate-500 outline-none focus:border-cyan-400/60"
+                          className="kh-input flex-1 px-3 py-1.5 text-xs"
                         />
                         <button
                           type="button"
                           disabled={busy}
                           onClick={() => void handleSavePassword(u.id)}
-                          className="rounded-lg bg-cyan-300 px-3 py-1.5 text-xs font-bold text-[#07131a] transition hover:bg-cyan-200 disabled:opacity-60 whitespace-nowrap"
+                          className="kh-btn-primary px-3 py-1.5 text-xs font-bold disabled:opacity-60 whitespace-nowrap"
                         >
                           Сохранить
                         </button>
@@ -272,40 +269,43 @@ export function ManageUsersModal({
           </div>
 
           {/* Add New Member Form */}
-          <form
-            onSubmit={handleCreate}
-            className="rounded-2xl border border-white/10 bg-white/[0.02] p-4 space-y-3.5"
-          >
-            <div className="flex items-center gap-2 text-xs font-semibold text-white">
-              <UserPlus className="h-4 w-4 text-cyan-300" />
+          <form onSubmit={handleCreate} className="kh-panel space-y-3.5 p-4">
+            <div className="flex items-center gap-2 text-xs font-semibold text-[var(--text-primary)]">
+              <UserPlus className="h-4 w-4 text-[var(--accent-text)]" />
               Добавить нового участника
             </div>
 
             <div className="grid gap-3 sm:grid-cols-3">
               <div>
-                <label className="mb-1 block text-[11px] text-slate-400">Ник (логин)</label>
+                <label className="mb-1 block text-[11px] text-[var(--text-muted)]">
+                  Ник (логин)
+                </label>
                 <input
                   type="text"
                   required
                   value={username}
                   onChange={(e) => setUsername(e.target.value)}
                   placeholder="alex"
-                  className="w-full rounded-xl border border-white/10 bg-[#0d1118] px-3 py-2 text-xs text-white placeholder-slate-500 outline-none focus:border-cyan-400/60"
+                  className="kh-input w-full px-3 py-2 text-xs"
                 />
               </div>
               <div>
-                <label className="mb-1 block text-[11px] text-slate-400">Имя в таблице</label>
+                <label className="mb-1 block text-[11px] text-[var(--text-muted)]">
+                  Имя в таблице
+                </label>
                 <input
                   type="text"
                   required
                   value={displayName}
                   onChange={(e) => setDisplayName(e.target.value)}
                   placeholder="Саша"
-                  className="w-full rounded-xl border border-white/10 bg-[#0d1118] px-3 py-2 text-xs text-white placeholder-slate-500 outline-none focus:border-cyan-400/60"
+                  className="kh-input w-full px-3 py-2 text-xs"
                 />
               </div>
               <div>
-                <label className="mb-1 block text-[11px] text-slate-400">Пароль</label>
+                <label className="mb-1 block text-[11px] text-[var(--text-muted)]">
+                  Пароль
+                </label>
                 <input
                   type="password"
                   required
@@ -313,7 +313,7 @@ export function ManageUsersModal({
                   value={password}
                   onChange={(e) => setPassword(e.target.value)}
                   placeholder="Назначьте пароль"
-                  className="w-full rounded-xl border border-white/10 bg-[#0d1118] px-3 py-2 text-xs text-white placeholder-slate-500 outline-none focus:border-cyan-400/60"
+                  className="kh-input w-full px-3 py-2 text-xs"
                 />
               </div>
             </div>
@@ -328,8 +328,8 @@ export function ManageUsersModal({
                     onClick={() => setIconType(opt.value)}
                     className={`flex h-8 w-8 items-center justify-center rounded-lg border transition ${
                       iconType === opt.value
-                        ? 'border-cyan-400/60 bg-cyan-400/15'
-                        : 'border-white/10 bg-[#0d1118] hover:border-white/25'
+                        ? 'border-[var(--accent-border)] bg-[var(--accent-soft)]'
+                        : 'border-[var(--border-subtle)] bg-[var(--bg-input)] hover:border-[var(--border-strong)]'
                     }`}
                   >
                     <UserSignatureIcon
@@ -350,7 +350,7 @@ export function ManageUsersModal({
                     onClick={() => setAccentColor(hex)}
                     className={`h-5 w-5 rounded-full border-2 transition-transform ${
                       accentColor === hex
-                        ? 'scale-110 border-white'
+                        ? 'scale-110 border-[var(--text-primary)]'
                         : 'border-transparent hover:scale-105'
                     }`}
                     style={{ backgroundColor: hex }}
@@ -363,7 +363,7 @@ export function ManageUsersModal({
               <button
                 type="submit"
                 disabled={busy}
-                className="rounded-xl bg-cyan-300 px-4 py-2 text-xs font-bold text-[#07131a] transition hover:bg-cyan-200 disabled:opacity-60"
+                className="kh-btn-primary px-4 py-2 text-xs font-bold disabled:opacity-60"
               >
                 Создать аккаунт
               </button>

@@ -90,6 +90,36 @@ export const api = {
     });
   },
 
+  async adminDownloadDatabase(): Promise<void> {
+    const headers = new Headers();
+    headers.set('X-Requested-With', 'XMLHttpRequest');
+    if (inMemoryToken) {
+      headers.set('Authorization', `Bearer ${inMemoryToken}`);
+    }
+    const res = await fetch('/api/admin/database/download', {
+      method: 'GET',
+      headers,
+      credentials: 'include',
+    });
+    if (!res.ok) {
+      const data = await res.json().catch(() => ({}));
+      throw new Error(
+        typeof data?.error === 'string'
+          ? data.error
+          : `Не удалось скачать базу (${res.status})`,
+      );
+    }
+    const blob = await res.blob();
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = 'sqlite.db';
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 5000);
+  },
+
   getHubOverview(): Promise<HubOverviewResponse> {
     return apiRequest('/hub');
   },
@@ -102,10 +132,18 @@ export const api = {
     mediaItemId: string,
     score: number | null,
     userId?: string,
+    comment?: string | null,
   ): Promise<{ ok: boolean }> {
+    const payload: { score: number | null; userId?: string; comment?: string | null } = {
+      score,
+      userId,
+    };
+    if (comment !== undefined) {
+      payload.comment = comment;
+    }
     return apiRequest(`/media/${encodeURIComponent(mediaItemId)}/score`, {
       method: 'PUT',
-      body: JSON.stringify({ score, userId }),
+      body: JSON.stringify(payload),
     });
   },
 
@@ -120,6 +158,7 @@ export const api = {
     posterUrl?: string | null;
     posterTheme?: PosterTheme;
     initialScore?: number | null;
+    initialComment?: string | null;
     addAsSaga?: boolean;
     sagaName?: string | null;
     sagaParts?: MetadataPartSuggestion[];
@@ -142,5 +181,26 @@ export const api = {
   ): Promise<{ results: MetadataLookupResult[]; apiConfigured: boolean }> {
     const params = new URLSearchParams({ q, category });
     return apiRequest(`/metadata/lookup?${params.toString()}`);
+  },
+
+  lookupSequels(input: {
+    externalId: string;
+    title: string;
+    originalTitle?: string | null;
+    releaseYear?: number | null;
+    posterUrl?: string | null;
+    genres?: string[];
+    isSeries?: boolean;
+  }): Promise<{ sagaName: string | null; sagaParts: MetadataPartSuggestion[] }> {
+    const params = new URLSearchParams({
+      externalId: input.externalId,
+      title: input.title,
+    });
+    if (input.originalTitle) params.set('originalTitle', input.originalTitle);
+    if (input.releaseYear) params.set('releaseYear', String(input.releaseYear));
+    if (input.posterUrl) params.set('posterUrl', input.posterUrl);
+    if (input.genres && input.genres.length > 0) params.set('genres', input.genres.join(', '));
+    if (input.isSeries) params.set('isSeries', '1');
+    return apiRequest(`/metadata/sequels?${params.toString()}`);
   },
 };

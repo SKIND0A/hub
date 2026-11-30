@@ -6,7 +6,7 @@ interface PosterArtworkProps {
   title: string;
   posterUrl: string | null;
   theme: PosterTheme;
-  size?: 'xs' | 'sm' | 'md' | 'lg';
+  size?: 'xs' | 'sm' | 'md' | 'lg' | 'fill';
   enableHoverPreview?: boolean;
 }
 
@@ -76,11 +76,12 @@ const THEME_STYLES: Record<
   },
 };
 
-const SIZE_CLASSES: Record<'xs' | 'sm' | 'md' | 'lg', string> = {
+const SIZE_CLASSES: Record<'xs' | 'sm' | 'md' | 'lg' | 'fill', string> = {
   xs: 'w-8 h-12 rounded-md',
   sm: 'w-10 h-[60px] rounded-md',
   md: 'w-14 h-20 rounded-lg',
   lg: 'w-[122px] h-[178px] rounded-xl',
+  fill: 'w-full h-full rounded-none',
 };
 
 function isSafeImageUrl(url: string | null): url is string {

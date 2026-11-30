@@ -3,6 +3,7 @@ import type {
   MediaCategory,
   MediaItem,
   MetadataLookupResult,
+  MetadataPartSuggestion,
   PosterTheme,
   User,
   UserStatus,
@@ -50,7 +51,12 @@ export interface MediaRepository {
   create(input: CreateMediaItemInput): MediaItem;
   deleteById(id: string): boolean;
   findAllStatuses(): UserStatus[];
-  upsertStatus(userId: string, mediaItemId: string, score: number | null): UserStatus;
+  upsertStatus(
+    userId: string,
+    mediaItemId: string,
+    score: number | null,
+    comment?: string | null,
+  ): UserStatus;
 }
 
 export interface PasswordHasher {
@@ -68,9 +74,30 @@ export interface TokenService {
   verify(token: string): Promise<AuthTokenPayload | null>;
 }
 
+export interface MetadataCache {
+  get<T>(key: string): { value: T; source: string } | null;
+  set<T>(key: string, value: T, source: string, ttlMs: number): void;
+}
+
+export interface SequelsLookupInput {
+  externalId: string;
+  title: string;
+  originalTitle?: string | null;
+  releaseYear?: number | null;
+  posterUrl?: string | null;
+  genres?: string[];
+  isSeries?: boolean;
+}
+
+export interface SequelsLookupResult {
+  sagaName: string | null;
+  sagaParts: MetadataPartSuggestion[];
+}
+
 export interface MetadataProvider {
   lookup(query: string, category: MediaCategory): Promise<{
     results: MetadataLookupResult[];
     apiConfigured: boolean;
   }>;
+  lookupSequels(input: SequelsLookupInput): Promise<SequelsLookupResult>;
 }

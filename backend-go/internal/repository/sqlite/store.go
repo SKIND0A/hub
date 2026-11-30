@@ -8,11 +8,16 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"time"
 
 	"github.com/SKIND0A/content_hub/backend-go/internal/domain"
 	"golang.org/x/crypto/bcrypt"
 	_ "modernc.org/sqlite"
 )
+
+func timeNowMs() int64 {
+	return time.Now().UnixMilli()
+}
 
 type Store struct {
 	db *sql.DB
@@ -47,6 +52,18 @@ func Open(databaseURL string, defaultSeedPassword string) (*Store, error) {
 
 func (s *Store) Close() error {
 	return s.db.Close()
+}
+
+func (s *Store) CreateSnapshot(ctx context.Context) (string, error) {
+	buf := make([]byte, 4)
+	_, _ = rand.Read(buf)
+	tempPath := filepath.Join(os.TempDir(), "kinohub-sqlite-"+hex.EncodeToString(buf)+".db")
+	escaped := strings.ReplaceAll(tempPath, "'", "''")
+	if _, err := s.db.ExecContext(ctx, "VACUUM INTO '"+escaped+"'"); err != nil {
+		_ = os.Remove(tempPath)
+		return "", err
+	}
+	return tempPath, nil
 }
 
 func (s *Store) migrate() error {
@@ -87,11 +104,74 @@ func (s *Store) migrate() error {
 		media_item_id TEXT NOT NULL REFERENCES media_items(id) ON DELETE CASCADE,
 		score INTEGER,
 		watched INTEGER NOT NULL DEFAULT 0,
+		comment TEXT,
 		updated_at TEXT NOT NULL DEFAULT (datetime('now')),
 		UNIQUE(user_id, media_item_id)
-	);`
-	_, err := s.db.Exec(schema)
-	return err
+	);
+
+	CREATE TABLE IF NOT EXISTS metadata_cache (
+		cache_key TEXT PRIMARY KEY,
+		payload_json TEXT NOT NULL,
+		source TEXT NOT NULL,
+		expires_at INTEGER NOT NULL,
+		created_at TEXT NOT NULL DEFAULT (datetime('now'))
+	);
+
+	CREATE INDEX IF NOT EXISTS idx_metadata_cache_expires ON metadata_cache(expires_at);`
+	if _, err := s.db.Exec(schema); err != nil {
+		return err
+	}
+	rows, err := s.db.Query(`PRAGMA table_info(user_statuses)`)
+	if err == nil {
+		hasComment := false
+		for rows.Next() {
+			var cid int
+			var name, colType string
+			var notNull, pk int
+			var dflt sql.NullString
+			if scanErr := rows.Scan(&cid, &name, &colType, &notNull, &dflt, &pk); scanErr == nil && name == "comment" {
+				hasComment = true
+			}
+		}
+		_ = rows.Close()
+		if !hasComment {
+			_, _ = s.db.Exec(`ALTER TABLE user_statuses ADD COLUMN comment TEXT`)
+		}
+	}
+	return nil
+}
+
+func (s *Store) GetMetadataCache(ctx context.Context, key string) ([]byte, string, bool) {
+	var payload, source string
+	var expiresAt int64
+	err := s.db.QueryRowContext(
+		ctx,
+		`SELECT payload_json, source, expires_at FROM metadata_cache WHERE cache_key = ?`,
+		key,
+	).Scan(&payload, &source, &expiresAt)
+	if err != nil {
+		return nil, "", false
+	}
+	if expiresAt <= timeNowMs() {
+		_, _ = s.db.ExecContext(ctx, `DELETE FROM metadata_cache WHERE cache_key = ?`, key)
+		return nil, "", false
+	}
+	return []byte(payload), source, true
+}
+
+func (s *Store) SetMetadataCache(ctx context.Context, key string, payload []byte, source string, ttlMs int64) {
+	expiresAt := timeNowMs() + ttlMs
+	_, _ = s.db.ExecContext(
+		ctx,
+		`INSERT INTO metadata_cache (cache_key, payload_json, source, expires_at, created_at)
+		 VALUES (?, ?, ?, ?, datetime('now'))
+		 ON CONFLICT(cache_key) DO UPDATE SET
+		   payload_json = excluded.payload_json,
+		   source = excluded.source,
+		   expires_at = excluded.expires_at,
+		   created_at = datetime('now')`,
+		key, string(payload), source, expiresAt,
+	)
 }
 
 func (s *Store) seedIfEmpty(defaultPass string) error {
@@ -335,7 +415,7 @@ func (m *MediaStore) DeleteByID(ctx context.Context, id string) (bool, error) {
 }
 
 func (m *MediaStore) FindAllStatuses(ctx context.Context) ([]domain.UserStatus, error) {
-	rows, err := m.db.QueryContext(ctx, `SELECT id, user_id, media_item_id, score, watched, updated_at FROM user_statuses`)
+	rows, err := m.db.QueryContext(ctx, `SELECT id, user_id, media_item_id, score, watched, comment, updated_at FROM user_statuses`)
 	if err != nil {
 		return nil, err
 	}
@@ -345,12 +425,17 @@ func (m *MediaStore) FindAllStatuses(ctx context.Context) ([]domain.UserStatus, 
 		var st domain.UserStatus
 		var score sql.NullInt64
 		var watched int
-		if err := rows.Scan(&st.ID, &st.UserID, &st.MediaItemID, &score, &watched, &st.UpdatedAt); err != nil {
+		var comment sql.NullString
+		if err := rows.Scan(&st.ID, &st.UserID, &st.MediaItemID, &score, &watched, &comment, &st.UpdatedAt); err != nil {
 			return nil, err
 		}
 		if score.Valid {
 			v := int(score.Int64)
 			st.Score = &v
+		}
+		if comment.Valid && strings.TrimSpace(comment.String) != "" {
+			v := comment.String
+			st.Comment = &v
 		}
 		st.Watched = watched == 1
 		out = append(out, st)
@@ -358,7 +443,7 @@ func (m *MediaStore) FindAllStatuses(ctx context.Context) ([]domain.UserStatus, 
 	return out, rows.Err()
 }
 
-func (m *MediaStore) UpsertStatus(ctx context.Context, userID, mediaItemID string, score *int) error {
+func (m *MediaStore) UpsertStatus(ctx context.Context, userID, mediaItemID string, score *int, comment *string, updateComment bool) error {
 	watched := 0
 	if score != nil {
 		watched = 1
@@ -367,13 +452,30 @@ func (m *MediaStore) UpsertStatus(ctx context.Context, userID, mediaItemID strin
 	_, _ = rand.Read(buf)
 	id := "st_" + hex.EncodeToString(buf)
 
+	if !updateComment {
+		_, err := m.db.ExecContext(ctx, `
+			INSERT INTO user_statuses (id, user_id, media_item_id, score, watched, updated_at)
+			VALUES (?, ?, ?, ?, ?, datetime('now'))
+			ON CONFLICT(user_id, media_item_id) DO UPDATE SET
+				score = excluded.score,
+				watched = excluded.watched,
+				updated_at = datetime('now')
+		`, id, userID, mediaItemID, score, watched)
+		return err
+	}
+
+	var cleanComment any = nil
+	if comment != nil && strings.TrimSpace(*comment) != "" {
+		cleanComment = strings.TrimSpace(*comment)
+	}
 	_, err := m.db.ExecContext(ctx, `
-		INSERT INTO user_statuses (id, user_id, media_item_id, score, watched, updated_at)
-		VALUES (?, ?, ?, ?, ?, datetime('now'))
+		INSERT INTO user_statuses (id, user_id, media_item_id, score, watched, comment, updated_at)
+		VALUES (?, ?, ?, ?, ?, ?, datetime('now'))
 		ON CONFLICT(user_id, media_item_id) DO UPDATE SET
 			score = excluded.score,
 			watched = excluded.watched,
+			comment = excluded.comment,
 			updated_at = datetime('now')
-	`, id, userID, mediaItemID, score, watched)
+	`, id, userID, mediaItemID, score, watched, cleanComment)
 	return err
 }
