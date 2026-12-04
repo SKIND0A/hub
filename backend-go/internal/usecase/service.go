@@ -3,12 +3,15 @@ package usecase
 import (
 	"context"
 	"crypto/rand"
+	"encoding/base64"
 	"encoding/hex"
 	"fmt"
 	"net/http"
+	"net/url"
 	"regexp"
 	"sort"
 	"strings"
+	"time"
 
 	"github.com/SKIND0A/content_hub/backend-go/internal/domain"
 )
@@ -23,7 +26,22 @@ func (e *AppError) Error() string { return e.Message }
 var (
 	usernameRe = regexp.MustCompile(`^[a-z0-9_-]{2,24}$`)
 	hexColorRe = regexp.MustCompile(`^#[0-9a-fA-F]{6}$`)
+	userIDRe   = regexp.MustCompile(`^[a-zA-Z0-9_-]{2,64}$`)
 )
+
+const maxAvatarBytes = 2 * 1024 * 1024
+
+func detectAllowedImageMime(data []byte) string {
+	if len(data) >= 8 &&
+		data[0] == 0x89 && data[1] == 0x50 && data[2] == 0x4e && data[3] == 0x47 &&
+		data[4] == 0x0d && data[5] == 0x0a && data[6] == 0x1a && data[7] == 0x0a {
+		return "image/png"
+	}
+	if len(data) >= 3 && data[0] == 0xff && data[1] == 0xd8 && data[2] == 0xff {
+		return "image/jpeg"
+	}
+	return ""
+}
 
 func randomID(prefix string) string {
 	buf := make([]byte, 6)
@@ -80,11 +98,22 @@ func (a *AuthUseCase) Login(ctx context.Context, username, password string) (*do
 }
 
 type AdminCreateUserInput struct {
-	Username    string `json:"username"`
-	DisplayName string `json:"displayName"`
-	Password    string `json:"password"`
-	IconType    string `json:"iconType"`
-	AccentColor string `json:"accentColor"`
+	Username    string  `json:"username"`
+	DisplayName string  `json:"displayName"`
+	Password    string  `json:"password"`
+	IconType    string  `json:"iconType"`
+	AccentColor string  `json:"accentColor"`
+	NameColor   *string `json:"nameColor"`
+}
+
+type UpdateProfileInput struct {
+	DisplayName  *string `json:"displayName"`
+	IconType     *string `json:"iconType"`
+	AccentColor  *string `json:"accentColor"`
+	NameColor    *string `json:"nameColor"`
+	HasNameColor bool    `json:"-"`
+	AvatarBase64 *string `json:"avatarBase64"`
+	RemoveAvatar bool    `json:"removeAvatar"`
 }
 
 func (a *AuthUseCase) CreateUserByAdmin(ctx context.Context, actor *domain.PublicUser, in AdminCreateUserInput) (*domain.PublicUser, error) {
@@ -102,8 +131,19 @@ func (a *AuthUseCase) CreateUserByAdmin(ctx context.Context, actor *domain.Publi
 	if len(in.Password) < 4 || len(in.Password) > 72 {
 		return nil, &AppError{Status: http.StatusBadRequest, Message: "Пароль должен содержать от 4 до 72 символов"}
 	}
+	if !domain.ValidIconTypes[in.IconType] {
+		return nil, &AppError{Status: http.StatusBadRequest, Message: "Некорректный тип иконки"}
+	}
 	if !hexColorRe.MatchString(in.AccentColor) {
 		return nil, &AppError{Status: http.StatusBadRequest, Message: "Некорректный формат HEX-цвета"}
+	}
+	var nameColor *string
+	if in.NameColor != nil && strings.TrimSpace(*in.NameColor) != "" {
+		clean := strings.ToLower(strings.TrimSpace(*in.NameColor))
+		if !hexColorRe.MatchString(clean) {
+			return nil, &AppError{Status: http.StatusBadRequest, Message: "Некорректный формат цвета имени"}
+		}
+		nameColor = &clean
 	}
 	existing, err := a.users.FindByUsername(ctx, username)
 	if err != nil {
@@ -123,13 +163,102 @@ func (a *AuthUseCase) CreateUserByAdmin(ctx context.Context, actor *domain.Publi
 		DisplayName:  displayName,
 		PasswordHash: hash,
 		IconType:     in.IconType,
-		AccentColor:  in.AccentColor,
+		AccentColor:  strings.ToLower(in.AccentColor),
+		NameColor:    nameColor,
 	})
 	if err != nil {
 		return nil, err
 	}
 	pub := created.ToPublic()
 	return &pub, nil
+}
+
+func (a *AuthUseCase) UpdateMyProfile(ctx context.Context, actor *domain.PublicUser, in UpdateProfileInput) (*domain.PublicUser, error) {
+	if actor == nil {
+		return nil, &AppError{Status: http.StatusUnauthorized, Message: "Требуется авторизация"}
+	}
+	var patch domain.UserProfilePatch
+
+	if in.DisplayName != nil {
+		dn := strings.TrimSpace(*in.DisplayName)
+		if len([]rune(dn)) < 2 || len([]rune(dn)) > 32 {
+			return nil, &AppError{Status: http.StatusBadRequest, Message: "Имя должно содержать от 2 до 32 символов"}
+		}
+		patch.DisplayName = &dn
+	}
+	if in.IconType != nil {
+		if !domain.ValidIconTypes[*in.IconType] {
+			return nil, &AppError{Status: http.StatusBadRequest, Message: "Некорректный тип иконки"}
+		}
+		patch.IconType = in.IconType
+	}
+	if in.AccentColor != nil {
+		ac := strings.ToLower(strings.TrimSpace(*in.AccentColor))
+		if !hexColorRe.MatchString(ac) {
+			return nil, &AppError{Status: http.StatusBadRequest, Message: "Некорректный формат HEX-цвета значка"}
+		}
+		patch.AccentColor = &ac
+	}
+	if in.HasNameColor {
+		patch.SetNameColor = true
+		if in.NameColor != nil && strings.TrimSpace(*in.NameColor) != "" {
+			nc := strings.ToLower(strings.TrimSpace(*in.NameColor))
+			if !hexColorRe.MatchString(nc) {
+				return nil, &AppError{Status: http.StatusBadRequest, Message: "Некорректный формат HEX-цвета имени"}
+			}
+			patch.NameColor = &nc
+		}
+	}
+
+	if in.RemoveAvatar {
+		patch.SetAvatar = true
+	} else if in.AvatarBase64 != nil && strings.TrimSpace(*in.AvatarBase64) != "" {
+		raw := strings.TrimSpace(*in.AvatarBase64)
+		if idx := strings.IndexByte(raw, ','); idx >= 0 {
+			raw = raw[idx+1:]
+		}
+		if len(raw) > 3_000_000 {
+			return nil, &AppError{Status: http.StatusBadRequest, Message: "Файл аватарки слишком большой (максимум 2 МБ)"}
+		}
+		decoded, err := base64.StdEncoding.DecodeString(raw)
+		if err != nil || len(decoded) == 0 || len(decoded) > maxAvatarBytes {
+			return nil, &AppError{Status: http.StatusBadRequest, Message: "Файл аватарки должен быть не больше 2 МБ"}
+		}
+		mime := detectAllowedImageMime(decoded)
+		if mime == "" {
+			return nil, &AppError{Status: http.StatusBadRequest, Message: "Поддерживаются только изображения в формате PNG или JPG"}
+		}
+		avatarURL := fmt.Sprintf("/api/users/%s/avatar?v=%d", url.PathEscape(actor.ID), time.Now().UnixMilli())
+		patch.SetAvatar = true
+		patch.AvatarURL = &avatarURL
+		patch.AvatarData = decoded
+		patch.AvatarMime = &mime
+	}
+
+	updated, err := a.users.UpdateProfile(ctx, actor.ID, patch)
+	if err != nil {
+		return nil, err
+	}
+	if updated == nil {
+		return nil, &AppError{Status: http.StatusNotFound, Message: "Пользователь не найден"}
+	}
+	pub := updated.ToPublic()
+	return &pub, nil
+}
+
+func (a *AuthUseCase) GetUserAvatar(ctx context.Context, userID string) ([]byte, string, error) {
+	if !userIDRe.MatchString(userID) {
+		return nil, "", nil
+	}
+	data, _, err := a.users.FindAvatarByID(ctx, userID)
+	if err != nil || len(data) == 0 {
+		return nil, "", err
+	}
+	mime := detectAllowedImageMime(data)
+	if mime == "" {
+		return nil, "", nil
+	}
+	return data, mime, nil
 }
 
 func (a *AuthUseCase) SetPasswordByAdmin(ctx context.Context, actor *domain.PublicUser, targetUserID, newPassword string) error {
@@ -310,6 +439,7 @@ type HubOverviewResponse struct {
 	Users         []domain.PublicUser           `json:"users"`
 	Categories    []domain.HubCategoryCard      `json:"categories"`
 	UnwatchedPool []domain.MediaItemWithDetails `json:"unwatchedPool"`
+	UserStats     []domain.HubUserStats         `json:"userStats"`
 }
 
 func (m *MediaUseCase) GetHubOverview(ctx context.Context) (*HubOverviewResponse, error) {
@@ -320,6 +450,20 @@ func (m *MediaUseCase) GetHubOverview(ctx context.Context) (*HubOverviewResponse
 	users := make([]domain.PublicUser, 0, len(rawUsers))
 	for _, u := range rawUsers {
 		users = append(users, u.ToPublic())
+	}
+
+	type userAcc struct {
+		stats      domain.HubUserStats
+		genres     map[string]bool
+		scoreSum   int
+		scoreCount int
+	}
+	accMap := make(map[string]*userAcc, len(users))
+	for _, u := range users {
+		accMap[u.ID] = &userAcc{
+			stats:  domain.HubUserStats{UserID: u.ID},
+			genres: map[string]bool{},
+		}
 	}
 
 	cards := make([]domain.HubCategoryCard, 0, len(domain.AllCategories))
@@ -333,11 +477,61 @@ func (m *MediaUseCase) GetHubOverview(ctx context.Context) (*HubOverviewResponse
 		var leaves []domain.MediaItemWithDetails
 		for _, it := range items {
 			if it.IsGroup {
+				if len(it.Parts) > 0 {
+					for _, u := range users {
+						if agg, ok := it.SagaUserAggregates[u.ID]; ok && agg.RatedCount >= len(it.Parts) {
+							accMap[u.ID].stats.SagasCompleted++
+						}
+					}
+				}
 				leaves = append(leaves, it.Parts...)
 			} else {
 				leaves = append(leaves, it)
 			}
 		}
+
+		for _, lf := range leaves {
+			for _, u := range users {
+				st := lf.Statuses[u.ID]
+				acc := accMap[u.ID]
+				if st.Comment != nil && strings.TrimSpace(*st.Comment) != "" {
+					acc.stats.CommentsCount++
+				}
+				if !st.Watched && st.Score == nil {
+					continue
+				}
+				switch cat {
+				case domain.CategoryMovie:
+					acc.stats.MoviesWatched++
+					acc.stats.TotalWatched++
+				case domain.CategorySeries:
+					acc.stats.SeriesWatched++
+					acc.stats.TotalWatched++
+				case domain.CategoryAnime:
+					acc.stats.AnimeWatched++
+					acc.stats.TotalWatched++
+				case domain.CategoryCartoon:
+					acc.stats.CartoonsWatched++
+					acc.stats.TotalWatched++
+				}
+				for _, g := range lf.GenreList {
+					if g != "" {
+						acc.genres[g] = true
+					}
+				}
+				if st.Score != nil {
+					acc.scoreSum += *st.Score
+					acc.scoreCount++
+					if *st.Score == 11 {
+						acc.stats.MasterpiecesCount++
+					}
+					if *st.Score <= 4 {
+						acc.stats.LowScoresCount++
+					}
+				}
+			}
+		}
+
 		var rated []domain.MediaItemWithDetails
 		for _, lf := range leaves {
 			if lf.AverageScore != nil {
@@ -347,10 +541,16 @@ func (m *MediaUseCase) GetHubOverview(ctx context.Context) (*HubOverviewResponse
 			}
 		}
 		sort.SliceStable(rated, func(i, j int) bool {
-			return *rated[i].AverageScore > *rated[j].AverageScore
+			if *rated[i].AverageScore != *rated[j].AverageScore {
+				return *rated[i].AverageScore > *rated[j].AverageScore
+			}
+			if rated[i].RatedCount != rated[j].RatedCount {
+				return rated[i].RatedCount > rated[j].RatedCount
+			}
+			return rated[i].HasEleven && !rated[j].HasEleven
 		})
-		if len(rated) > 4 {
-			rated = rated[:4]
+		if len(rated) > 5 {
+			rated = rated[:5]
 		}
 		previews := make([]domain.RecentRatedPreview, 0, len(rated))
 		for _, r := range rated {
@@ -361,6 +561,7 @@ func (m *MediaUseCase) GetHubOverview(ctx context.Context) (*HubOverviewResponse
 				PosterURL:    r.PosterURL,
 				PosterTheme:  r.PosterTheme,
 				AverageScore: r.AverageScore,
+				RatedCount:   r.RatedCount,
 				HasEleven:    r.HasEleven,
 			})
 		}
@@ -373,10 +574,22 @@ func (m *MediaUseCase) GetHubOverview(ctx context.Context) (*HubOverviewResponse
 		})
 	}
 
+	userStats := make([]domain.HubUserStats, 0, len(users))
+	for _, u := range users {
+		acc := accMap[u.ID]
+		acc.stats.UniqueGenresCount = len(acc.genres)
+		if acc.scoreCount > 0 {
+			avg := domain.RoundOneDecimal(float64(acc.scoreSum) / float64(acc.scoreCount))
+			acc.stats.AverageScore = &avg
+		}
+		userStats = append(userStats, acc.stats)
+	}
+
 	return &HubOverviewResponse{
 		Users:         users,
 		Categories:    cards,
 		UnwatchedPool: unwatched,
+		UserStats:     userStats,
 	}, nil
 }
 

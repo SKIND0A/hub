@@ -75,6 +75,10 @@ func (s *Store) migrate() error {
 		password_hash TEXT NOT NULL,
 		icon_type TEXT NOT NULL,
 		accent_color TEXT NOT NULL,
+		name_color TEXT,
+		avatar_url TEXT,
+		avatar_data BLOB,
+		avatar_mime TEXT,
 		created_at TEXT NOT NULL DEFAULT (datetime('now'))
 	);
 
@@ -120,6 +124,31 @@ func (s *Store) migrate() error {
 	CREATE INDEX IF NOT EXISTS idx_metadata_cache_expires ON metadata_cache(expires_at);`
 	if _, err := s.db.Exec(schema); err != nil {
 		return err
+	}
+	if userRows, err := s.db.Query(`PRAGMA table_info(users)`); err == nil {
+		cols := map[string]bool{}
+		for userRows.Next() {
+			var cid int
+			var name, colType string
+			var notNull, pk int
+			var dflt sql.NullString
+			if scanErr := userRows.Scan(&cid, &name, &colType, &notNull, &dflt, &pk); scanErr == nil {
+				cols[name] = true
+			}
+		}
+		_ = userRows.Close()
+		if !cols["name_color"] {
+			_, _ = s.db.Exec(`ALTER TABLE users ADD COLUMN name_color TEXT`)
+		}
+		if !cols["avatar_url"] {
+			_, _ = s.db.Exec(`ALTER TABLE users ADD COLUMN avatar_url TEXT`)
+		}
+		if !cols["avatar_data"] {
+			_, _ = s.db.Exec(`ALTER TABLE users ADD COLUMN avatar_data BLOB`)
+		}
+		if !cols["avatar_mime"] {
+			_, _ = s.db.Exec(`ALTER TABLE users ADD COLUMN avatar_mime TEXT`)
+		}
 	}
 	rows, err := s.db.Query(`PRAGMA table_info(user_statuses)`)
 	if err == nil {
@@ -201,7 +230,7 @@ func (s *Store) seedIfEmpty(defaultPass string) error {
 // --- UserRepository ---
 
 func (s *Store) FindAll(ctx context.Context) ([]domain.User, error) {
-	rows, err := s.db.QueryContext(ctx, `SELECT id, username, display_name, password_hash, icon_type, accent_color, created_at FROM users ORDER BY rowid ASC`)
+	rows, err := s.db.QueryContext(ctx, `SELECT id, username, display_name, password_hash, icon_type, accent_color, name_color, avatar_url, created_at FROM users ORDER BY rowid ASC`)
 	if err != nil {
 		return nil, err
 	}
@@ -210,8 +239,17 @@ func (s *Store) FindAll(ctx context.Context) ([]domain.User, error) {
 	var out []domain.User
 	for rows.Next() {
 		var u domain.User
-		if err := rows.Scan(&u.ID, &u.Username, &u.DisplayName, &u.PasswordHash, &u.IconType, &u.AccentColor, &u.CreatedAt); err != nil {
+		var nameColor, avatarURL sql.NullString
+		if err := rows.Scan(&u.ID, &u.Username, &u.DisplayName, &u.PasswordHash, &u.IconType, &u.AccentColor, &nameColor, &avatarURL, &u.CreatedAt); err != nil {
 			return nil, err
+		}
+		if nameColor.Valid {
+			v := nameColor.String
+			u.NameColor = &v
+		}
+		if avatarURL.Valid {
+			v := avatarURL.String
+			u.AvatarURL = &v
 		}
 		out = append(out, u)
 	}
@@ -220,39 +258,107 @@ func (s *Store) FindAll(ctx context.Context) ([]domain.User, error) {
 
 func (s *Store) FindByID(ctx context.Context, id string) (*domain.User, error) {
 	var u domain.User
-	err := s.db.QueryRowContext(ctx, `SELECT id, username, display_name, password_hash, icon_type, accent_color, created_at FROM users WHERE id = ?`, id).
-		Scan(&u.ID, &u.Username, &u.DisplayName, &u.PasswordHash, &u.IconType, &u.AccentColor, &u.CreatedAt)
+	var nameColor, avatarURL sql.NullString
+	err := s.db.QueryRowContext(ctx, `SELECT id, username, display_name, password_hash, icon_type, accent_color, name_color, avatar_url, created_at FROM users WHERE id = ?`, id).
+		Scan(&u.ID, &u.Username, &u.DisplayName, &u.PasswordHash, &u.IconType, &u.AccentColor, &nameColor, &avatarURL, &u.CreatedAt)
 	if err == sql.ErrNoRows {
 		return nil, nil
 	}
 	if err != nil {
 		return nil, err
+	}
+	if nameColor.Valid {
+		v := nameColor.String
+		u.NameColor = &v
+	}
+	if avatarURL.Valid {
+		v := avatarURL.String
+		u.AvatarURL = &v
 	}
 	return &u, nil
 }
 
 func (s *Store) FindByUsername(ctx context.Context, username string) (*domain.User, error) {
 	var u domain.User
-	err := s.db.QueryRowContext(ctx, `SELECT id, username, display_name, password_hash, icon_type, accent_color, created_at FROM users WHERE lower(username) = lower(?)`, username).
-		Scan(&u.ID, &u.Username, &u.DisplayName, &u.PasswordHash, &u.IconType, &u.AccentColor, &u.CreatedAt)
+	var nameColor, avatarURL sql.NullString
+	err := s.db.QueryRowContext(ctx, `SELECT id, username, display_name, password_hash, icon_type, accent_color, name_color, avatar_url, created_at FROM users WHERE lower(username) = lower(?)`, username).
+		Scan(&u.ID, &u.Username, &u.DisplayName, &u.PasswordHash, &u.IconType, &u.AccentColor, &nameColor, &avatarURL, &u.CreatedAt)
 	if err == sql.ErrNoRows {
 		return nil, nil
 	}
 	if err != nil {
 		return nil, err
 	}
+	if nameColor.Valid {
+		v := nameColor.String
+		u.NameColor = &v
+	}
+	if avatarURL.Valid {
+		v := avatarURL.String
+		u.AvatarURL = &v
+	}
 	return &u, nil
 }
 
 func (s *Store) Create(ctx context.Context, u domain.User) (*domain.User, error) {
 	_, err := s.db.ExecContext(ctx,
-		`INSERT INTO users (id, username, display_name, password_hash, icon_type, accent_color) VALUES (?, ?, ?, ?, ?, ?)`,
-		u.ID, u.Username, u.DisplayName, u.PasswordHash, u.IconType, u.AccentColor,
+		`INSERT INTO users (id, username, display_name, password_hash, icon_type, accent_color, name_color) VALUES (?, ?, ?, ?, ?, ?, ?)`,
+		u.ID, u.Username, u.DisplayName, u.PasswordHash, u.IconType, u.AccentColor, u.NameColor,
 	)
 	if err != nil {
 		return nil, err
 	}
 	return s.FindByID(ctx, u.ID)
+}
+
+func (s *Store) UpdateProfile(ctx context.Context, id string, patch domain.UserProfilePatch) (*domain.User, error) {
+	var clauses []string
+	var args []any
+
+	if patch.DisplayName != nil {
+		clauses = append(clauses, "display_name = ?")
+		args = append(args, *patch.DisplayName)
+	}
+	if patch.IconType != nil {
+		clauses = append(clauses, "icon_type = ?")
+		args = append(args, *patch.IconType)
+	}
+	if patch.AccentColor != nil {
+		clauses = append(clauses, "accent_color = ?")
+		args = append(args, *patch.AccentColor)
+	}
+	if patch.SetNameColor {
+		clauses = append(clauses, "name_color = ?")
+		args = append(args, patch.NameColor)
+	}
+	if patch.SetAvatar {
+		clauses = append(clauses, "avatar_url = ?", "avatar_data = ?", "avatar_mime = ?")
+		args = append(args, patch.AvatarURL, patch.AvatarData, patch.AvatarMime)
+	}
+	if len(clauses) > 0 {
+		args = append(args, id)
+		query := "UPDATE users SET " + strings.Join(clauses, ", ") + " WHERE id = ?"
+		if _, err := s.db.ExecContext(ctx, query, args...); err != nil {
+			return nil, err
+		}
+	}
+	return s.FindByID(ctx, id)
+}
+
+func (s *Store) FindAvatarByID(ctx context.Context, id string) ([]byte, string, error) {
+	var data []byte
+	var mime sql.NullString
+	err := s.db.QueryRowContext(ctx, `SELECT avatar_data, avatar_mime FROM users WHERE id = ?`, id).Scan(&data, &mime)
+	if err == sql.ErrNoRows {
+		return nil, "", nil
+	}
+	if err != nil {
+		return nil, "", err
+	}
+	if len(data) == 0 || !mime.Valid {
+		return nil, "", nil
+	}
+	return data, mime.String, nil
 }
 
 func (s *Store) UpdatePassword(ctx context.Context, id, passwordHash string) (bool, error) {

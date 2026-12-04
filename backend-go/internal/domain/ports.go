@@ -7,11 +7,25 @@ type AuthTokenPayload struct {
 	Username string
 }
 
+type UserProfilePatch struct {
+	DisplayName   *string
+	IconType      *string
+	AccentColor   *string
+	SetNameColor  bool
+	NameColor     *string
+	SetAvatar     bool
+	AvatarURL     *string
+	AvatarData    []byte
+	AvatarMime    *string
+}
+
 type UserRepository interface {
 	FindAll(ctx context.Context) ([]User, error)
 	FindByID(ctx context.Context, id string) (*User, error)
 	FindByUsername(ctx context.Context, username string) (*User, error)
 	Create(ctx context.Context, u User) (*User, error)
+	UpdateProfile(ctx context.Context, id string, patch UserProfilePatch) (*User, error)
+	FindAvatarByID(ctx context.Context, id string) ([]byte, string, error)
 	UpdatePassword(ctx context.Context, id, passwordHash string) (bool, error)
 	DeleteByID(ctx context.Context, id string) (bool, error)
 }

@@ -13,6 +13,7 @@ interface ScorePopoverProps {
   currentScore: number | null;
   currentComment: string | null;
   userName: string;
+  userNameColor?: string | null;
   anchorRect: AnchorRect;
   onSave: (score: number | null, comment: string | null, closeAfter?: boolean) => void;
   onClose: () => void;
@@ -25,6 +26,7 @@ export function ScorePopover({
   currentScore,
   currentComment,
   userName,
+  userNameColor,
   anchorRect,
   onSave,
   onClose,
@@ -109,7 +111,12 @@ export function ScorePopover({
       aria-label={`Оценка и комментарий — ${userName}`}
     >
       <div className="mb-2 flex items-center justify-between text-[11px] text-[var(--text-muted)]">
-        <span className="truncate font-medium">Оценка · {userName}</span>
+        <span className="truncate font-medium">
+          Оценка ·{' '}
+          <span style={userNameColor ? { color: userNameColor } : undefined} className="font-semibold">
+            {userName}
+          </span>
+        </span>
         {draftScore !== null && (
           <span className="font-mono-num font-semibold text-[var(--text-primary)]">
             {draftScore}/11

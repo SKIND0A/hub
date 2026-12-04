@@ -64,12 +64,27 @@ export const api = {
     setAuthToken(null);
   },
 
+  updateProfile(payload: {
+    displayName?: string;
+    iconType?: IconType;
+    accentColor?: string;
+    nameColor?: string | null;
+    avatarBase64?: string | null;
+    removeAvatar?: boolean;
+  }): Promise<{ user: PublicUser }> {
+    return apiRequest('/profile', {
+      method: 'PUT',
+      body: JSON.stringify(payload),
+    });
+  },
+
   adminCreateUser(payload: {
     username: string;
     displayName: string;
     password: string;
     iconType: IconType;
     accentColor: string;
+    nameColor?: string | null;
   }): Promise<{ user: PublicUser }> {
     return apiRequest('/admin/users', {
       method: 'POST',

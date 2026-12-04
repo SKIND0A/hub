@@ -12,6 +12,7 @@ import type {
   CreateMediaItemInput,
   CreateUserInput,
   MediaRepository,
+  UpdateUserProfileInput,
   UserRepository,
 } from '../../domain/ports.js';
 
@@ -22,6 +23,8 @@ interface UserRow {
   password_hash: string;
   icon_type: string;
   accent_color: string;
+  name_color: string | null;
+  avatar_url: string | null;
   created_at: string;
 }
 
@@ -52,6 +55,9 @@ interface StatusRow {
   updated_at: string;
 }
 
+const USER_PUBLIC_COLUMNS =
+  'id, username, display_name, password_hash, icon_type, accent_color, name_color, avatar_url, created_at';
+
 function mapUserRow(row: UserRow): User {
   return {
     id: row.id,
@@ -60,6 +66,8 @@ function mapUserRow(row: UserRow): User {
     passwordHash: row.password_hash,
     iconType: row.icon_type as IconType,
     accentColor: row.accent_color,
+    nameColor: row.name_color ?? null,
+    avatarUrl: row.avatar_url ?? null,
     createdAt: row.created_at,
   };
 }
@@ -104,21 +112,21 @@ export class SqliteUserRepository implements UserRepository {
 
   findAll(): User[] {
     const rows = this.db
-      .prepare('SELECT * FROM users ORDER BY rowid ASC')
+      .prepare(`SELECT ${USER_PUBLIC_COLUMNS} FROM users ORDER BY rowid ASC`)
       .all() as UserRow[];
     return rows.map(mapUserRow);
   }
 
   findById(id: string): User | null {
     const row = this.db
-      .prepare('SELECT * FROM users WHERE id = ?')
+      .prepare(`SELECT ${USER_PUBLIC_COLUMNS} FROM users WHERE id = ?`)
       .get(id) as UserRow | undefined;
     return row ? mapUserRow(row) : null;
   }
 
   findByUsername(username: string): User | null {
     const row = this.db
-      .prepare('SELECT * FROM users WHERE lower(username) = lower(?)')
+      .prepare(`SELECT ${USER_PUBLIC_COLUMNS} FROM users WHERE lower(username) = lower(?)`)
       .get(username) as UserRow | undefined;
     return row ? mapUserRow(row) : null;
   }
@@ -126,8 +134,8 @@ export class SqliteUserRepository implements UserRepository {
   create(input: CreateUserInput): User {
     this.db
       .prepare(
-        `INSERT INTO users (id, username, display_name, password_hash, icon_type, accent_color)
-         VALUES (?, ?, ?, ?, ?, ?)`,
+        `INSERT INTO users (id, username, display_name, password_hash, icon_type, accent_color, name_color)
+         VALUES (?, ?, ?, ?, ?, ?, ?)`,
       )
       .run(
         input.id,
@@ -136,12 +144,69 @@ export class SqliteUserRepository implements UserRepository {
         input.passwordHash,
         input.iconType,
         input.accentColor,
+        input.nameColor ?? null,
       );
     const created = this.findById(input.id);
     if (!created) {
       throw new Error('Failed to retrieve created user');
     }
     return created;
+  }
+
+  updateProfile(id: string, input: UpdateUserProfileInput): User | null {
+    const setClauses: string[] = [];
+    const values: unknown[] = [];
+
+    if (input.displayName !== undefined) {
+      setClauses.push('display_name = ?');
+      values.push(input.displayName);
+    }
+    if (input.iconType !== undefined) {
+      setClauses.push('icon_type = ?');
+      values.push(input.iconType);
+    }
+    if (input.accentColor !== undefined) {
+      setClauses.push('accent_color = ?');
+      values.push(input.accentColor);
+    }
+    if (input.nameColor !== undefined) {
+      setClauses.push('name_color = ?');
+      values.push(input.nameColor);
+    }
+    if (input.avatarUrl !== undefined) {
+      setClauses.push('avatar_url = ?');
+      values.push(input.avatarUrl);
+    }
+    if (input.avatarData !== undefined) {
+      setClauses.push('avatar_data = ?');
+      values.push(input.avatarData);
+    }
+    if (input.avatarMime !== undefined) {
+      setClauses.push('avatar_mime = ?');
+      values.push(input.avatarMime);
+    }
+
+    if (setClauses.length > 0) {
+      values.push(id);
+      this.db
+        .prepare(`UPDATE users SET ${setClauses.join(', ')} WHERE id = ?`)
+        .run(...values);
+    }
+
+    return this.findById(id);
+  }
+
+  findAvatarById(id: string): { data: Buffer; mime: string } | null {
+    const row = this.db
+      .prepare('SELECT avatar_data, avatar_mime FROM users WHERE id = ?')
+      .get(id) as { avatar_data: Buffer | null; avatar_mime: string | null } | undefined;
+    if (!row || !row.avatar_data || !row.avatar_mime) {
+      return null;
+    }
+    return {
+      data: Buffer.isBuffer(row.avatar_data) ? row.avatar_data : Buffer.from(row.avatar_data),
+      mime: row.avatar_mime,
+    };
   }
 
   updatePassword(id: string, passwordHash: string): boolean {

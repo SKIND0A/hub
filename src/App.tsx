@@ -18,6 +18,7 @@ import {
   Sparkles,
   Table2,
   Tv,
+  UserCircle2,
   UserCog,
 } from 'lucide-react';
 import { api } from './api/client';
@@ -38,6 +39,7 @@ import { MediaTable, type SortMode } from './components/MediaTable';
 import { MediaPosterGrid } from './components/MediaPosterGrid';
 import { AddMediaModal } from './components/AddMediaModal';
 import { ManageUsersModal } from './components/ManageUsersModal';
+import { ProfileModal } from './components/ProfileModal';
 import { SettingsModal } from './components/SettingsModal';
 import { UserSignatureIcon } from './components/UserBadge';
 import { PosterArtwork } from './components/PosterArtwork';
@@ -163,6 +165,7 @@ export default function App() {
   const [addModalOpen, setAddModalOpen] = useState(false);
   const [usersModalOpen, setUsersModalOpen] = useState(false);
   const [settingsModalOpen, setSettingsModalOpen] = useState(false);
+  const [profileModalOpen, setProfileModalOpen] = useState(false);
 
   // Data state
   const [users, setUsers] = useState<PublicUser[]>([]);
@@ -364,8 +367,24 @@ export default function App() {
       return item.isUnwatchedByAll;
     };
 
+    const isUnratedByMe = (item: MediaItemWithDetails): boolean => {
+      if (!currentUser) return true;
+      if (item.isGroup) {
+        return item.parts.length === 0 || item.parts.some((p) => {
+          const score = p.statuses[currentUser.id]?.score;
+          return score === null || score === undefined;
+        });
+      }
+      const score = item.statuses[currentUser.id]?.score;
+      return score === null || score === undefined;
+    };
+
     const result = items.filter(
-      (i) => matchesSearch(i) && matchesGenres(i) && matchesUnwatched(i),
+      (i) =>
+        matchesSearch(i) &&
+        matchesGenres(i) &&
+        matchesUnwatched(i) &&
+        (sortMode !== 'unwatched_by_me' || isUnratedByMe(i)),
     );
 
     if (sortMode === 'avg_desc') {
@@ -386,7 +405,7 @@ export default function App() {
       return [...result].sort((a, b) => (b.releaseYear ?? 0) - (a.releaseYear ?? 0));
     }
     return result;
-  }, [items, searchQuery, selectedGenres, onlyUnwatched, sortMode]);
+  }, [items, searchQuery, selectedGenres, onlyUnwatched, sortMode, currentUser]);
 
   // Optimistic rating & comment update
   const handleRate = async (
@@ -757,6 +776,7 @@ export default function App() {
       {viewMode === 'hub' ? (
         <HubOverview
           hub={hubData}
+          currentUserId={currentUser.id}
           loading={loadingHub}
           onSelectCategory={handleSwitchCategory}
         />
@@ -856,6 +876,7 @@ export default function App() {
                   className="kh-input w-full px-3 py-2 text-sm"
                 >
                   <option value="default">По умолчанию</option>
+                  <option value="unwatched_by_me">Не смотрел я</option>
                   <option value="avg_desc">Сначала высокий балл</option>
                   <option value="avg_asc">Сначала низкий балл</option>
                   <option value="title_asc">По названию (А–Я)</option>
@@ -1066,16 +1087,33 @@ export default function App() {
             </div>
 
             <div className="space-y-2 border-t border-[var(--border-divider)] pt-4">
-              <div className="flex items-center gap-2 px-2 text-xs">
+              <button
+                type="button"
+                onClick={() => setProfileModalOpen(true)}
+                className="flex w-full items-center gap-2 rounded-xl px-2 py-1.5 text-left text-xs transition hover:bg-[var(--bg-hover)]"
+              >
                 <UserSignatureIcon
                   iconType={currentUser.iconType}
                   accentColor={currentUser.accentColor}
-                  size={15}
+                  avatarUrl={currentUser.avatarUrl}
+                  displayName={currentUser.displayName}
+                  size={20}
                 />
-                <span className="truncate font-semibold text-[var(--text-primary)]">
+                <span
+                  className="truncate font-semibold text-[var(--text-primary)]"
+                  style={currentUser.nameColor ? { color: currentUser.nameColor } : undefined}
+                >
                   {currentUser.displayName}
                 </span>
-              </div>
+              </button>
+              <button
+                type="button"
+                onClick={() => setProfileModalOpen(true)}
+                className="kh-btn-secondary flex w-full items-center justify-center gap-1.5 px-3 py-2 text-xs font-semibold"
+              >
+                <UserCircle2 className="h-3.5 w-3.5 text-[var(--accent-text)]" />
+                Профиль
+              </button>
               <button
                 type="button"
                 onClick={() => void handleLogout()}
@@ -1104,6 +1142,21 @@ export default function App() {
                   className="kh-btn-secondary px-2.5 py-1.5 text-xs font-semibold whitespace-nowrap"
                 >
                   {viewMode === 'hub' ? 'Каталог' : 'Обзор'}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setProfileModalOpen(true)}
+                  aria-label="Профиль"
+                  className="kh-btn-secondary inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-semibold whitespace-nowrap"
+                >
+                  <UserSignatureIcon
+                    iconType={currentUser.iconType}
+                    accentColor={currentUser.accentColor}
+                    avatarUrl={currentUser.avatarUrl}
+                    displayName={currentUser.displayName}
+                    size={16}
+                  />
+                  Профиль
                 </button>
                 <button
                   type="button"
@@ -1167,17 +1220,34 @@ export default function App() {
                 </button>
               </nav>
 
-              <div className="flex items-center gap-2.5 shrink-0">
-                <div className="hidden items-center gap-2 text-xs text-[var(--text-secondary)] sm:flex whitespace-nowrap">
+              <div className="flex items-center gap-2 shrink-0">
+                <button
+                  type="button"
+                  onClick={() => setProfileModalOpen(true)}
+                  className="hidden items-center gap-2 rounded-lg px-2 py-1 text-xs text-[var(--text-secondary)] transition hover:bg-[var(--bg-hover)] sm:flex whitespace-nowrap"
+                >
                   <UserSignatureIcon
                     iconType={currentUser.iconType}
                     accentColor={currentUser.accentColor}
-                    size={15}
+                    avatarUrl={currentUser.avatarUrl}
+                    displayName={currentUser.displayName}
+                    size={18}
                   />
-                  <span className="font-semibold text-[var(--text-primary)]">
+                  <span
+                    className="font-semibold text-[var(--text-primary)]"
+                    style={currentUser.nameColor ? { color: currentUser.nameColor } : undefined}
+                  >
                     {currentUser.displayName}
                   </span>
-                </div>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setProfileModalOpen(true)}
+                  className="kh-btn-secondary inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold whitespace-nowrap shrink-0"
+                >
+                  <UserCircle2 className="h-3.5 w-3.5 text-[var(--accent-text)]" />
+                  Профиль
+                </button>
                 <button
                   type="button"
                   onClick={() => void handleLogout()}
@@ -1192,6 +1262,25 @@ export default function App() {
 
           {renderMainWorkspace()}
         </>
+      )}
+
+      {profileModalOpen && (
+        <ProfileModal
+          user={currentUser}
+          onClose={() => setProfileModalOpen(false)}
+          onSaved={(updated) => {
+            setCurrentUser(updated);
+            setUsers((prev) => prev.map((u) => (u.id === updated.id ? updated : u)));
+            setHubData((prev) =>
+              prev
+                ? {
+                    ...prev,
+                    users: prev.users.map((u) => (u.id === updated.id ? updated : u)),
+                  }
+                : prev,
+            );
+          }}
+        />
       )}
 
       {settingsModalOpen && (

@@ -46,23 +46,46 @@ func ParseCategory(raw string) MediaCategory {
 	}
 }
 
+var ValidIconTypes = map[string]bool{
+	"green_check_box": true,
+	"blue_check_box":  true,
+	"green_check":     true,
+	"green_star":      true,
+	"crown":           true,
+	"flame":           true,
+	"bolt":            true,
+	"heart":           true,
+	"diamond":         true,
+	"shield":          true,
+	"moon":            true,
+	"sun":             true,
+	"gamepad":         true,
+	"film":            true,
+	"music":           true,
+	"rocket":          true,
+}
+
 type User struct {
-	ID           string `json:"id"`
-	Username     string `json:"username"`
-	DisplayName  string `json:"displayName"`
-	PasswordHash string `json:"-"`
-	IconType     string `json:"iconType"`
-	AccentColor  string `json:"accentColor"`
-	CreatedAt    string `json:"createdAt"`
+	ID           string  `json:"id"`
+	Username     string  `json:"username"`
+	DisplayName  string  `json:"displayName"`
+	PasswordHash string  `json:"-"`
+	IconType     string  `json:"iconType"`
+	AccentColor  string  `json:"accentColor"`
+	NameColor    *string `json:"nameColor"`
+	AvatarURL    *string `json:"avatarUrl"`
+	CreatedAt    string  `json:"createdAt"`
 }
 
 type PublicUser struct {
-	ID          string `json:"id"`
-	Username    string `json:"username"`
-	DisplayName string `json:"displayName"`
-	IconType    string `json:"iconType"`
-	AccentColor string `json:"accentColor"`
-	CreatedAt   string `json:"createdAt"`
+	ID          string  `json:"id"`
+	Username    string  `json:"username"`
+	DisplayName string  `json:"displayName"`
+	IconType    string  `json:"iconType"`
+	AccentColor string  `json:"accentColor"`
+	NameColor   *string `json:"nameColor"`
+	AvatarURL   *string `json:"avatarUrl"`
+	CreatedAt   string  `json:"createdAt"`
 }
 
 func (u User) ToPublic() PublicUser {
@@ -72,6 +95,8 @@ func (u User) ToPublic() PublicUser {
 		DisplayName: u.DisplayName,
 		IconType:    u.IconType,
 		AccentColor: u.AccentColor,
+		NameColor:   u.NameColor,
+		AvatarURL:   u.AvatarURL,
 		CreatedAt:   u.CreatedAt,
 	}
 }
@@ -146,6 +171,7 @@ type RecentRatedPreview struct {
 	PosterURL    *string  `json:"posterUrl"`
 	PosterTheme  string   `json:"posterTheme"`
 	AverageScore *float64 `json:"averageScore"`
+	RatedCount   int      `json:"ratedCount"`
 	HasEleven    bool     `json:"hasEleven"`
 }
 
@@ -155,6 +181,21 @@ type HubCategoryCard struct {
 	SagaCount      int                  `json:"sagaCount"`
 	UnwatchedCount int                  `json:"unwatchedCount"`
 	RecentRated    []RecentRatedPreview `json:"recentRated"`
+}
+
+type HubUserStats struct {
+	UserID            string   `json:"userId"`
+	MoviesWatched     int      `json:"moviesWatched"`
+	SeriesWatched     int      `json:"seriesWatched"`
+	AnimeWatched      int      `json:"animeWatched"`
+	CartoonsWatched   int      `json:"cartoonsWatched"`
+	TotalWatched      int      `json:"totalWatched"`
+	MasterpiecesCount int      `json:"masterpiecesCount"`
+	LowScoresCount    int      `json:"lowScoresCount"`
+	CommentsCount     int      `json:"commentsCount"`
+	UniqueGenresCount int      `json:"uniqueGenresCount"`
+	SagasCompleted    int      `json:"sagasCompleted"`
+	AverageScore      *float64 `json:"averageScore"`
 }
 
 type MetadataPartSuggestion struct {

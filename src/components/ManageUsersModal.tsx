@@ -1,32 +1,14 @@
 import { useEffect, useState } from 'react';
-import { Check, KeyRound, Trash2, UserPlus, X } from 'lucide-react';
+import { Check, KeyRound, RotateCcw, Trash2, UserPlus, X } from 'lucide-react';
 import { api } from '../api/client';
 import type { IconType, PublicUser } from '../types/media';
-import { UserSignatureIcon } from './UserBadge';
+import { USER_COLOR_SWATCHES, USER_ICON_OPTIONS, UserSignatureIcon } from './UserBadge';
 
 interface ManageUsersModalProps {
   users: PublicUser[];
   onClose: () => void;
   onUpdated: () => void;
 }
-
-const ICON_OPTIONS: Array<{ value: IconType; label: string }> = [
-  { value: 'green_check_box', label: 'Квадрат с галочкой' },
-  { value: 'blue_check_box', label: 'Синий квадрат' },
-  { value: 'green_check', label: 'Галочка' },
-  { value: 'green_star', label: 'Звёздочка' },
-];
-
-const COLOR_SWATCHES = [
-  '#22C55E',
-  '#3B82F6',
-  '#10B981',
-  '#4ADE80',
-  '#38BDF8',
-  '#F59E0B',
-  '#A78BFA',
-  '#FB7185',
-];
 
 export function ManageUsersModal({
   users,
@@ -37,7 +19,8 @@ export function ManageUsersModal({
   const [displayName, setDisplayName] = useState('');
   const [password, setPassword] = useState('');
   const [iconType, setIconType] = useState<IconType>('green_check_box');
-  const [accentColor, setAccentColor] = useState('#38BDF8');
+  const [accentColor, setAccentColor] = useState('#38bdf8');
+  const [nameColor, setNameColor] = useState<string | null>(null);
 
   const [editingPassId, setEditingPassId] = useState<string | null>(null);
   const [newPassValue, setNewPassValue] = useState('');
@@ -67,10 +50,12 @@ export function ManageUsersModal({
         password,
         iconType,
         accentColor,
+        nameColor,
       });
       setUsername('');
       setDisplayName('');
       setPassword('');
+      setNameColor(null);
       setSuccessMsg('Участник добавлен');
       onUpdated();
     } catch (err) {
@@ -126,14 +111,14 @@ export function ManageUsersModal({
         if (e.target === e.currentTarget) onClose();
       }}
     >
-      <div className="glass-surface flex max-h-[90vh] w-full max-w-[620px] flex-col overflow-hidden bg-[var(--bg-surface-solid)] shadow-2xl">
+      <div className="glass-surface flex max-h-[92vh] w-full max-w-[660px] flex-col overflow-hidden bg-[var(--bg-surface-solid)] shadow-2xl">
         <div className="flex items-center justify-between border-b border-[var(--border-subtle)] px-6 py-4">
           <div>
             <h2 className="text-lg font-extrabold tracking-tight text-[var(--text-primary)]">
               Аккаунты клуба
             </h2>
             <p className="text-xs text-[var(--text-muted)]">
-              Назначайте ники и пароли участникам вручную
+              Назначайте ники, пароли, иконки и цвета участникам вручную
             </p>
           </div>
           <button
@@ -176,11 +161,16 @@ export function ManageUsersModal({
                         <UserSignatureIcon
                           iconType={u.iconType}
                           accentColor={u.accentColor}
-                          size={16}
+                          avatarUrl={u.avatarUrl}
+                          displayName={u.displayName}
+                          size={20}
                         />
                         <div className="min-w-0">
                           <div className="flex items-center gap-2">
-                            <span className="truncate text-sm font-semibold text-[var(--text-primary)]">
+                            <span
+                              className="truncate text-sm font-semibold text-[var(--text-primary)]"
+                              style={u.nameColor ? { color: u.nameColor } : undefined}
+                            >
                               {u.displayName}
                             </span>
                             <span className="font-mono-num text-xs text-[var(--text-muted)]">
@@ -269,10 +259,21 @@ export function ManageUsersModal({
           </div>
 
           {/* Add New Member Form */}
-          <form onSubmit={handleCreate} className="kh-panel space-y-3.5 p-4">
-            <div className="flex items-center gap-2 text-xs font-semibold text-[var(--text-primary)]">
-              <UserPlus className="h-4 w-4 text-[var(--accent-text)]" />
-              Добавить нового участника
+          <form onSubmit={handleCreate} className="kh-panel space-y-4 p-4">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-2 text-xs font-semibold text-[var(--text-primary)]">
+                <UserPlus className="h-4 w-4 text-[var(--accent-text)]" />
+                Добавить нового участника
+              </div>
+              <div className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-input)] px-2.5 py-1 text-xs font-semibold">
+                <UserSignatureIcon iconType={iconType} accentColor={accentColor} size={15} />
+                <span
+                  className="text-[var(--text-primary)]"
+                  style={nameColor ? { color: nameColor } : undefined}
+                >
+                  {displayName.trim() || 'Саша'}
+                </span>
+              </div>
             </div>
 
             <div className="grid gap-3 sm:grid-cols-3">
@@ -318,15 +319,19 @@ export function ManageUsersModal({
               </div>
             </div>
 
-            <div className="flex flex-wrap items-center justify-between gap-3">
-              <div className="flex items-center gap-1.5">
-                {ICON_OPTIONS.map((opt) => (
+            {/* Default Icon Picker (16 icons) */}
+            <div className="space-y-2">
+              <span className="block text-[11px] font-medium text-[var(--text-muted)]">
+                Значок по умолчанию
+              </span>
+              <div className="grid grid-cols-8 gap-1.5">
+                {USER_ICON_OPTIONS.map((opt) => (
                   <button
                     key={opt.value}
                     type="button"
                     title={opt.label}
                     onClick={() => setIconType(opt.value)}
-                    className={`flex h-8 w-8 items-center justify-center rounded-lg border transition ${
+                    className={`flex h-8 items-center justify-center rounded-lg border transition ${
                       iconType === opt.value
                         ? 'border-[var(--accent-border)] bg-[var(--accent-soft)]'
                         : 'border-[var(--border-subtle)] bg-[var(--bg-input)] hover:border-[var(--border-strong)]'
@@ -340,18 +345,36 @@ export function ManageUsersModal({
                   </button>
                 ))}
               </div>
+            </div>
 
-              <div className="flex items-center gap-1.5">
-                {COLOR_SWATCHES.map((hex) => (
+            {/* Icon Color Palette */}
+            <div className="space-y-2">
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-[11px] font-medium text-[var(--text-muted)]">
+                  Цвет значка
+                </span>
+                <label className="kh-btn-secondary inline-flex cursor-pointer items-center gap-1.5 px-2 py-1 text-[11px] font-medium">
+                  <input
+                    type="color"
+                    value={accentColor}
+                    onChange={(e) => setAccentColor(e.target.value)}
+                    aria-label="Свой цвет значка"
+                    className="h-4 w-5 cursor-pointer rounded border-0 bg-transparent p-0"
+                  />
+                  <span>Палитра</span>
+                </label>
+              </div>
+              <div className="flex flex-wrap items-center gap-1.5">
+                {USER_COLOR_SWATCHES.map((hex) => (
                   <button
                     key={hex}
                     type="button"
-                    aria-label={`Цвет ${hex}`}
-                    onClick={() => setAccentColor(hex)}
+                    aria-label={`Цвет значка ${hex}`}
+                    onClick={() => setAccentColor(hex.toLowerCase())}
                     className={`h-5 w-5 rounded-full border-2 transition-transform ${
-                      accentColor === hex
+                      accentColor.toLowerCase() === hex.toLowerCase()
                         ? 'scale-110 border-[var(--text-primary)]'
-                        : 'border-transparent hover:scale-105'
+                        : 'border-transparent hover:scale-110'
                     }`}
                     style={{ backgroundColor: hex }}
                   />
@@ -359,7 +382,34 @@ export function ManageUsersModal({
               </div>
             </div>
 
-            <div className="flex justify-end pt-1">
+            {/* Name Color Palette */}
+            <div className="flex flex-wrap items-center justify-between gap-2 border-t border-[var(--border-divider)] pt-3">
+              <div className="flex flex-wrap items-center gap-2">
+                <span className="text-[11px] font-medium text-[var(--text-muted)]">
+                  Цвет имени:
+                </span>
+                <label className="kh-btn-secondary inline-flex cursor-pointer items-center gap-1.5 px-2 py-1 text-[11px] font-medium">
+                  <input
+                    type="color"
+                    value={nameColor || '#38bdf8'}
+                    onChange={(e) => setNameColor(e.target.value)}
+                    aria-label="Выбрать цвет имени"
+                    className="h-4 w-5 cursor-pointer rounded border-0 bg-transparent p-0"
+                  />
+                  <span>{nameColor ? nameColor.toUpperCase() : 'Выбрать'}</span>
+                </label>
+                {nameColor && (
+                  <button
+                    type="button"
+                    onClick={() => setNameColor(null)}
+                    className="inline-flex items-center gap-1 text-[11px] text-[var(--text-muted)] hover:text-[var(--text-primary)]"
+                  >
+                    <RotateCcw className="h-3 w-3" />
+                    Стандартный
+                  </button>
+                )}
+              </div>
+
               <button
                 type="submit"
                 disabled={busy}

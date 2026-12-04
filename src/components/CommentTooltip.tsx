@@ -65,9 +65,14 @@ export function CommentTooltip({ user, anchorRect, entries }: CommentTooltipProp
           <UserSignatureIcon
             iconType={user.iconType}
             accentColor={user.accentColor}
-            size={14}
+            avatarUrl={user.avatarUrl}
+            displayName={user.displayName}
+            size={18}
           />
-          <span className="truncate text-xs font-bold text-[var(--text-primary)]">
+          <span
+            className="truncate text-xs font-bold text-[var(--text-primary)]"
+            style={user.nameColor ? { color: user.nameColor } : undefined}
+          >
             {user.displayName}
           </span>
         </div>

@@ -28,6 +28,16 @@ const adminCreateUserSchema = z.object({
   password: z.string().min(4).max(72),
   iconType: z.enum(ICON_TYPES),
   accentColor: z.string().regex(/^#[0-9a-fA-F]{6}$/),
+  nameColor: z.string().regex(/^#[0-9a-fA-F]{6}$/).nullable().optional(),
+});
+
+const updateProfileSchema = z.object({
+  displayName: z.string().min(2).max(32).optional(),
+  iconType: z.enum(ICON_TYPES).optional(),
+  accentColor: z.string().regex(/^#[0-9a-fA-F]{6}$/).optional(),
+  nameColor: z.string().regex(/^#[0-9a-fA-F]{6}$/).nullable().optional(),
+  avatarBase64: z.string().max(3_000_000).nullable().optional(),
+  removeAvatar: z.boolean().optional(),
 });
 
 const adminSetPasswordSchema = z.object({
@@ -221,6 +231,35 @@ export function createApiRouter(
   router.post('/auth/logout', (_req, res) => {
     clearSessionCookie(res);
     res.json({ ok: true });
+  });
+
+  // Self profile customization (avatar PNG/JPG, name color, default icon & accent color)
+  router.put('/profile', requireAuth, (req: AuthenticatedRequest, res, next) => {
+    try {
+      const parsed = updateProfileSchema.safeParse(req.body);
+      if (!parsed.success) {
+        res.status(400).json({ error: 'Проверьте корректность настроек профиля' });
+        return;
+      }
+      const updated = authUseCase.updateMyProfile(req.currentUser!, parsed.data);
+      res.json({ user: updated });
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  // Serve user avatar image stored in SQLite (strict PNG/JPEG magic-byte verified)
+  router.get('/users/:id/avatar', (req, res) => {
+    const avatar = authUseCase.getUserAvatar(req.params.id);
+    if (!avatar) {
+      res.status(404).end();
+      return;
+    }
+    res.setHeader('Content-Type', avatar.mime);
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.setHeader('Cross-Origin-Resource-Policy', 'same-origin');
+    res.setHeader('Cache-Control', 'public, max-age=31536000, immutable');
+    res.send(avatar.data);
   });
 
   // Admin account management (@serega assigns logins & passwords)

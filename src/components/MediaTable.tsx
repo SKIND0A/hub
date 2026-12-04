@@ -26,7 +26,13 @@ import {
   pluralizeParts,
 } from '../utils/mediaHelpers';
 
-export type SortMode = 'default' | 'avg_desc' | 'avg_asc' | 'title_asc' | 'year_desc';
+export type SortMode =
+  | 'default'
+  | 'unwatched_by_me'
+  | 'avg_desc'
+  | 'avg_asc'
+  | 'title_asc'
+  | 'year_desc';
 
 interface MediaTableProps {
   items: MediaItemWithDetails[];
@@ -207,6 +213,8 @@ export function MediaTable({
               <UserSignatureIcon
                 iconType={user.iconType}
                 accentColor={user.accentColor}
+                avatarUrl={user.avatarUrl}
+                displayName={user.displayName}
                 size={13}
               />
               <span>{score}</span>
@@ -229,6 +237,7 @@ export function MediaTable({
             currentScore={score}
             currentComment={comment}
             userName={user.displayName}
+            userNameColor={user.nameColor}
             anchorRect={openCell.anchorRect}
             onSave={(nextScore, nextComment, closeAfter = true) => {
               onRate(item.id, user.id, nextScore, nextComment);
@@ -369,9 +378,12 @@ export function MediaTable({
                     <UserSignatureIcon
                       iconType={user.iconType}
                       accentColor={user.accentColor}
-                      size={14}
+                      avatarUrl={user.avatarUrl}
+                      displayName={user.displayName}
+                      size={18}
                     />
                     <span
+                      style={user.nameColor ? { color: user.nameColor } : undefined}
                       className={`text-xs font-semibold ${
                         user.id === currentUser.id
                           ? 'text-[var(--text-primary)] underline decoration-[var(--accent)] decoration-2 underline-offset-4'
@@ -535,6 +547,8 @@ export function MediaTable({
                                   <UserSignatureIcon
                                     iconType={user.iconType}
                                     accentColor={user.accentColor}
+                                    avatarUrl={user.avatarUrl}
+                                    displayName={user.displayName}
                                     size={12}
                                   />
                                   {agg.averageScore.toFixed(1)}

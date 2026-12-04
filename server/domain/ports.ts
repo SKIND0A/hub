@@ -16,6 +16,17 @@ export interface CreateUserInput {
   passwordHash: string;
   iconType: IconType;
   accentColor: string;
+  nameColor?: string | null;
+}
+
+export interface UpdateUserProfileInput {
+  displayName?: string;
+  iconType?: IconType;
+  accentColor?: string;
+  nameColor?: string | null;
+  avatarUrl?: string | null;
+  avatarData?: Buffer | null;
+  avatarMime?: string | null;
 }
 
 export interface CreateMediaItemInput {
@@ -39,6 +50,8 @@ export interface UserRepository {
   findById(id: string): User | null;
   findByUsername(username: string): User | null;
   create(input: CreateUserInput): User;
+  updateProfile(id: string, input: UpdateUserProfileInput): User | null;
+  findAvatarById(id: string): { data: Buffer; mime: string } | null;
   updatePassword(id: string, passwordHash: string): boolean;
   deleteById(id: string): boolean;
 }

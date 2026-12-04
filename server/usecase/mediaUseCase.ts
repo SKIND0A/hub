@@ -7,6 +7,7 @@ import {
   toPublicUser,
   type CategoryStats,
   type HubCategoryCard,
+  type HubUserStats,
   type MediaCategory,
   type MediaItemWithDetails,
   type MetadataLookupResult,
@@ -151,19 +152,114 @@ export class MediaUseCase {
     users: PublicUser[];
     categories: HubCategoryCard[];
     unwatchedPool: MediaItemWithDetails[];
+    userStats: HubUserStats[];
   } {
     const users = this.userRepo.findAll().map(toPublicUser);
     const categories: HubCategoryCard[] = [];
     const unwatchedPool: MediaItemWithDetails[] = [];
 
+    const statsAcc = new Map<
+      string,
+      {
+        moviesWatched: number;
+        seriesWatched: number;
+        animeWatched: number;
+        cartoonsWatched: number;
+        totalWatched: number;
+        masterpiecesCount: number;
+        lowScoresCount: number;
+        commentsCount: number;
+        genres: Set<string>;
+        sagasCompleted: number;
+        scoreSum: number;
+        scoreCount: number;
+      }
+    >();
+
+    for (const user of users) {
+      statsAcc.set(user.id, {
+        moviesWatched: 0,
+        seriesWatched: 0,
+        animeWatched: 0,
+        cartoonsWatched: 0,
+        totalWatched: 0,
+        masterpiecesCount: 0,
+        lowScoresCount: 0,
+        commentsCount: 0,
+        genres: new Set<string>(),
+        sagasCompleted: 0,
+        scoreSum: 0,
+        scoreCount: 0,
+      });
+    }
+
+    const leavesByCategory = new Map<MediaCategory, MediaItemWithDetails[]>();
+
     for (const category of MEDIA_CATEGORIES) {
       const { items, stats } = this.buildCategoryTree(category, users);
       const leafItems = items.flatMap((i) => (i.isGroup ? i.parts : [i]));
+      leavesByCategory.set(category, leafItems);
+
+      // Count completed sagas per user
+      for (const item of items) {
+        if (!item.isGroup || item.parts.length === 0) continue;
+        for (const user of users) {
+          const agg = item.sagaUserAggregates?.[user.id];
+          if (agg && agg.ratedCount >= item.parts.length) {
+            statsAcc.get(user.id)!.sagasCompleted++;
+          }
+        }
+      }
+
+      // Accumulate per-user watch & rating stats
+      for (const leaf of leafItems) {
+        for (const user of users) {
+          const st = leaf.statuses[user.id];
+          if (!st) continue;
+          const acc = statsAcc.get(user.id)!;
+          if (st.comment && st.comment.trim().length > 0) {
+            acc.commentsCount++;
+          }
+          const isWatched = st.watched || st.score !== null;
+          if (!isWatched) continue;
+
+          if (category === 'MOVIE') acc.moviesWatched++;
+          else if (category === 'SERIES') acc.seriesWatched++;
+          else if (category === 'ANIME') acc.animeWatched++;
+          else if (category === 'CARTOON') acc.cartoonsWatched++;
+
+          if (
+            category === 'MOVIE' ||
+            category === 'SERIES' ||
+            category === 'ANIME' ||
+            category === 'CARTOON'
+          ) {
+            acc.totalWatched++;
+          }
+
+          for (const g of leaf.genreList) {
+            if (g) acc.genres.add(g);
+          }
+
+          if (typeof st.score === 'number') {
+            acc.scoreSum += st.score;
+            acc.scoreCount++;
+            if (st.score === 11) acc.masterpiecesCount++;
+            if (st.score <= 4) acc.lowScoresCount++;
+          }
+        }
+      }
 
       const recentRated = [...leafItems]
         .filter((i) => i.averageScore !== null)
-        .sort((a, b) => (b.averageScore ?? 0) - (a.averageScore ?? 0))
-        .slice(0, 4)
+        .sort((a, b) => {
+          const scoreDiff = (b.averageScore ?? 0) - (a.averageScore ?? 0);
+          if (scoreDiff !== 0) return scoreDiff;
+          const countDiff = b.ratedCount - a.ratedCount;
+          if (countDiff !== 0) return countDiff;
+          return Number(b.hasEleven) - Number(a.hasEleven);
+        })
+        .slice(0, 5)
         .map((i) => ({
           id: i.id,
           title: i.title,
@@ -171,6 +267,7 @@ export class MediaUseCase {
           posterUrl: i.posterUrl,
           posterTheme: i.posterTheme,
           averageScore: i.averageScore,
+          ratedCount: i.ratedCount,
           hasEleven: i.hasEleven,
         }));
 
@@ -191,13 +288,31 @@ export class MediaUseCase {
     if (unwatchedPool.length === 0) {
       for (const category of MEDIA_CATEGORIES) {
         if (category === 'MOVIE') continue;
-        const { items } = this.buildCategoryTree(category, users);
-        const leafItems = items.flatMap((i) => (i.isGroup ? i.parts : [i]));
+        const leafItems = leavesByCategory.get(category) ?? [];
         unwatchedPool.push(...leafItems.filter((i) => i.isUnwatchedByAll));
       }
     }
 
-    return { users, categories, unwatchedPool };
+    const userStats: HubUserStats[] = users.map((u) => {
+      const acc = statsAcc.get(u.id)!;
+      return {
+        userId: u.id,
+        moviesWatched: acc.moviesWatched,
+        seriesWatched: acc.seriesWatched,
+        animeWatched: acc.animeWatched,
+        cartoonsWatched: acc.cartoonsWatched,
+        totalWatched: acc.totalWatched,
+        masterpiecesCount: acc.masterpiecesCount,
+        lowScoresCount: acc.lowScoresCount,
+        commentsCount: acc.commentsCount,
+        uniqueGenresCount: acc.genres.size,
+        sagasCompleted: acc.sagasCompleted,
+        averageScore:
+          acc.scoreCount > 0 ? roundOneDecimal(acc.scoreSum / acc.scoreCount) : null,
+      };
+    });
+
+    return { users, categories, unwatchedPool, userStats };
   }
 
   createMedia(

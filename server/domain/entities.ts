@@ -6,6 +6,18 @@ export const ICON_TYPES = [
   'blue_check_box',
   'green_check',
   'green_star',
+  'crown',
+  'flame',
+  'bolt',
+  'heart',
+  'diamond',
+  'shield',
+  'moon',
+  'sun',
+  'gamepad',
+  'film',
+  'music',
+  'rocket',
 ] as const;
 export type IconType = (typeof ICON_TYPES)[number];
 
@@ -28,6 +40,8 @@ export interface User {
   passwordHash: string;
   iconType: IconType;
   accentColor: string;
+  nameColor: string | null;
+  avatarUrl: string | null;
   createdAt: string;
 }
 
@@ -37,6 +51,8 @@ export interface PublicUser {
   displayName: string;
   iconType: IconType;
   accentColor: string;
+  nameColor: string | null;
+  avatarUrl: string | null;
   createdAt: string;
 }
 
@@ -108,8 +124,24 @@ export interface HubCategoryCard {
     posterUrl: string | null;
     posterTheme: PosterTheme;
     averageScore: number | null;
+    ratedCount: number;
     hasEleven: boolean;
   }>;
+}
+
+export interface HubUserStats {
+  userId: string;
+  moviesWatched: number;
+  seriesWatched: number;
+  animeWatched: number;
+  cartoonsWatched: number;
+  totalWatched: number;
+  masterpiecesCount: number;
+  lowScoresCount: number;
+  commentsCount: number;
+  uniqueGenresCount: number;
+  sagasCompleted: number;
+  averageScore: number | null;
 }
 
 export interface MetadataPartSuggestion {
@@ -147,6 +179,8 @@ export function toPublicUser(user: User): PublicUser {
     displayName: user.displayName,
     iconType: user.iconType,
     accentColor: user.accentColor,
+    nameColor: user.nameColor,
+    avatarUrl: user.avatarUrl,
     createdAt: user.createdAt,
   };
 }

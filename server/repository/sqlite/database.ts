@@ -4,7 +4,7 @@ import path from 'path';
 import crypto from 'crypto';
 import Database from 'better-sqlite3';
 import bcrypt from 'bcryptjs';
-import { SEED_MEDIA_ITEMS, SEED_USERS } from './seedData.js';
+import { SEED_MEDIA_ITEMS, SEED_SERIES, SEED_USERS } from './seedData.js';
 
 function resolveSqlitePath(databaseUrl?: string): string {
   const raw = (databaseUrl ?? 'file:./data/sqlite.db').trim();
@@ -36,6 +36,10 @@ export function initDatabase(databaseUrl?: string): Database.Database {
       password_hash TEXT NOT NULL,
       icon_type TEXT NOT NULL,
       accent_color TEXT NOT NULL,
+      name_color TEXT,
+      avatar_url TEXT,
+      avatar_data BLOB,
+      avatar_mime TEXT,
       created_at TEXT NOT NULL DEFAULT (datetime('now'))
     );
 
@@ -81,7 +85,22 @@ export function initDatabase(databaseUrl?: string): Database.Database {
     CREATE INDEX IF NOT EXISTS idx_metadata_cache_expires ON metadata_cache(expires_at);
   `);
 
-  // Safe migration for existing databases created before user_statuses.comment
+  // Safe migrations for existing databases
+  const userCols = db.prepare('PRAGMA table_info(users)').all() as Array<{ name: string }>;
+  const userColNames = new Set(userCols.map((c) => c.name));
+  if (!userColNames.has('name_color')) {
+    db.exec('ALTER TABLE users ADD COLUMN name_color TEXT');
+  }
+  if (!userColNames.has('avatar_url')) {
+    db.exec('ALTER TABLE users ADD COLUMN avatar_url TEXT');
+  }
+  if (!userColNames.has('avatar_data')) {
+    db.exec('ALTER TABLE users ADD COLUMN avatar_data BLOB');
+  }
+  if (!userColNames.has('avatar_mime')) {
+    db.exec('ALTER TABLE users ADD COLUMN avatar_mime TEXT');
+  }
+
   const statusCols = db.prepare('PRAGMA table_info(user_statuses)').all() as Array<{ name: string }>;
   if (!statusCols.some((c) => c.name === 'comment')) {
     db.exec('ALTER TABLE user_statuses ADD COLUMN comment TEXT');
@@ -92,6 +111,7 @@ export function initDatabase(databaseUrl?: string): Database.Database {
 }
 
 const SEED_VERSION_KEY = 'seed_club_v2';
+const SEED_SERIES_VERSION_KEY = 'seed_series_v3';
 
 function seedClubDataIfNeeded(db: Database.Database): void {
   const applied = db
@@ -99,6 +119,7 @@ function seedClubDataIfNeeded(db: Database.Database): void {
     .get(SEED_VERSION_KEY) as { value: string } | undefined;
 
   if (applied?.value === '1') {
+    replaceSeriesWithCleanSeedIfNeeded(db);
     return;
   }
 
@@ -207,11 +228,83 @@ function seedClubDataIfNeeded(db: Database.Database): void {
     }
 
     markApplied.run(SEED_VERSION_KEY);
+    markApplied.run(SEED_SERIES_VERSION_KEY);
   });
 
   runSeed();
 
   // Flush WAL into main sqlite.db file so copying data/sqlite.db directly also includes all seeded rows
+  try {
+    db.pragma('wal_checkpoint(TRUNCATE)');
+  } catch {
+    // Ignore checkpoint contention errors
+  }
+}
+
+function replaceSeriesWithCleanSeedIfNeeded(db: Database.Database): void {
+  const applied = db
+    .prepare('SELECT value FROM app_meta WHERE key = ?')
+    .get(SEED_SERIES_VERSION_KEY) as { value: string } | undefined;
+
+  if (applied?.value === '1') {
+    return;
+  }
+
+  const deleteSeries = db.prepare(`DELETE FROM media_items WHERE category = 'SERIES'`);
+
+  const insertMedia = db.prepare(`
+    INSERT INTO media_items (
+      id, category, title, original_title, is_group, parent_id, part_order,
+      external_id, external_url, poster_url, poster_theme, release_year, genres
+    )
+    VALUES (?, 'SERIES', ?, ?, 0, NULL, NULL, ?, ?, ?, ?, ?, ?)
+  `);
+
+  const insertStatus = db.prepare(`
+    INSERT OR IGNORE INTO user_statuses (id, user_id, media_item_id, score, watched, comment)
+    VALUES (?, ?, ?, ?, 1, ?)
+  `);
+
+  const markApplied = db.prepare(`
+    INSERT INTO app_meta (key, value) VALUES (?, '1')
+    ON CONFLICT(key) DO UPDATE SET value = '1'
+  `);
+
+  const runReplace = db.transaction(() => {
+    deleteSeries.run();
+
+    for (const item of SEED_SERIES) {
+      insertMedia.run(
+        item.id,
+        item.title,
+        item.originalTitle ?? null,
+        item.externalId ?? null,
+        item.externalUrl ?? null,
+        item.posterUrl ?? null,
+        item.posterTheme,
+        item.releaseYear ?? null,
+        item.genres,
+      );
+
+      if (item.statuses) {
+        for (const [userId, entry] of Object.entries(item.statuses)) {
+          if (!entry || entry.score === null) continue;
+          insertStatus.run(
+            `st_${item.id}_${userId}`,
+            userId,
+            item.id,
+            entry.score,
+            entry.comment ?? null,
+          );
+        }
+      }
+    }
+
+    markApplied.run(SEED_SERIES_VERSION_KEY);
+  });
+
+  runReplace();
+
   try {
     db.pragma('wal_checkpoint(TRUNCATE)');
   } catch {

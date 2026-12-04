@@ -352,6 +352,8 @@ export function MediaPosterGrid({
                         <UserSignatureIcon
                           iconType={user.iconType}
                           accentColor={user.accentColor}
+                          avatarUrl={user.avatarUrl}
+                          displayName={user.displayName}
                           size={12}
                         />
                         <span className="mt-0.5 inline-flex items-center gap-0.5 font-mono-num text-[11px] font-bold text-[var(--text-primary)]">
@@ -423,6 +425,8 @@ export function MediaPosterGrid({
                         <UserSignatureIcon
                           iconType={user.iconType}
                           accentColor={user.accentColor}
+                          avatarUrl={user.avatarUrl}
+                          displayName={user.displayName}
                           size={12}
                         />
                         <span className="mt-0.5 inline-flex items-center gap-0.5 font-mono-num text-[11px] font-bold">
@@ -443,6 +447,7 @@ export function MediaPosterGrid({
                           currentScore={score}
                           currentComment={comment}
                           userName={user.displayName}
+                          userNameColor={user.nameColor}
                           anchorRect={openCell.anchorRect}
                           onSave={(nextScore, nextComment, closeAfter = true) => {
                             onRate(item.id, user.id, nextScore, nextComment);
@@ -592,6 +597,8 @@ export function MediaPosterGrid({
                                   <UserSignatureIcon
                                     iconType={user.iconType}
                                     accentColor={user.accentColor}
+                                    avatarUrl={user.avatarUrl}
+                                    displayName={user.displayName}
                                     size={12}
                                   />
                                   <span>{score ?? '-'}</span>
@@ -610,6 +617,7 @@ export function MediaPosterGrid({
                                     currentScore={score}
                                     currentComment={comment}
                                     userName={user.displayName}
+                                    userNameColor={user.nameColor}
                                     anchorRect={openCell.anchorRect}
                                     onSave={(nextScore, nextComment, closeAfter = true) => {
                                       onRate(part.id, user.id, nextScore, nextComment);

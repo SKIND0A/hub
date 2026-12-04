@@ -41,6 +41,8 @@ func NewHandler(
 		writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
 	})
 	mux.Handle("GET /api/users", h.requireAuth(http.HandlerFunc(h.handleUsers)))
+	mux.HandleFunc("GET /api/users/{id}/avatar", h.handleUserAvatar)
+	mux.Handle("PUT /api/profile", h.requireAuth(http.HandlerFunc(h.handleUpdateProfile)))
 	mux.HandleFunc("GET /api/auth/me", h.handleMe)
 	mux.HandleFunc("POST /api/auth/login", h.handleLogin)
 	mux.HandleFunc("POST /api/auth/logout", h.handleLogout)
@@ -189,6 +191,76 @@ func (h *Handler) handleLogin(w http.ResponseWriter, r *http.Request) {
 func (h *Handler) handleLogout(w http.ResponseWriter, _ *http.Request) {
 	clearSessionCookie(w)
 	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
+}
+
+func (h *Handler) handleUpdateProfile(w http.ResponseWriter, r *http.Request) {
+	actor := r.Context().Value(currentUserKey).(*domain.PublicUser)
+	var raw map[string]json.RawMessage
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 4<<20)).Decode(&raw); err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "Некорректный JSON"})
+		return
+	}
+	var in usecase.UpdateProfileInput
+	if v, ok := raw["displayName"]; ok && string(v) != "null" {
+		var s string
+		if err := json.Unmarshal(v, &s); err == nil {
+			in.DisplayName = &s
+		}
+	}
+	if v, ok := raw["iconType"]; ok && string(v) != "null" {
+		var s string
+		if err := json.Unmarshal(v, &s); err == nil {
+			in.IconType = &s
+		}
+	}
+	if v, ok := raw["accentColor"]; ok && string(v) != "null" {
+		var s string
+		if err := json.Unmarshal(v, &s); err == nil {
+			in.AccentColor = &s
+		}
+	}
+	if v, ok := raw["nameColor"]; ok {
+		in.HasNameColor = true
+		if string(v) != "null" {
+			var s string
+			if err := json.Unmarshal(v, &s); err == nil {
+				in.NameColor = &s
+			}
+		}
+	}
+	if v, ok := raw["avatarBase64"]; ok && string(v) != "null" {
+		var s string
+		if err := json.Unmarshal(v, &s); err == nil {
+			in.AvatarBase64 = &s
+		}
+	}
+	if v, ok := raw["removeAvatar"]; ok {
+		var b bool
+		if err := json.Unmarshal(v, &b); err == nil {
+			in.RemoveAvatar = b
+		}
+	}
+
+	updated, err := h.auth.UpdateMyProfile(r.Context(), actor, in)
+	if err != nil {
+		writeError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"user": updated})
+}
+
+func (h *Handler) handleUserAvatar(w http.ResponseWriter, r *http.Request) {
+	data, mime, err := h.auth.GetUserAvatar(r.Context(), r.PathValue("id"))
+	if err != nil || len(data) == 0 || mime == "" {
+		w.WriteHeader(http.StatusNotFound)
+		return
+	}
+	w.Header().Set("Content-Type", mime)
+	w.Header().Set("X-Content-Type-Options", "nosniff")
+	w.Header().Set("Cross-Origin-Resource-Policy", "same-origin")
+	w.Header().Set("Cache-Control", "public, max-age=31536000, immutable")
+	w.WriteHeader(http.StatusOK)
+	_, _ = w.Write(data)
 }
 
 func (h *Handler) handleAdminCreateUser(w http.ResponseWriter, r *http.Request) {
