@@ -623,7 +623,7 @@ func (m *MediaUseCase) CreateMedia(ctx context.Context, in CreateMediaInput, act
 	}
 
 	if in.AddAsSaga && len(in.SagaParts) > 1 {
-		sortedParts := append([]SagaPartInput(nil), in.SagaParts...)
+		sortedParts := append([]domain.MetadataPartSuggestion(nil), in.SagaParts...)
 		sort.SliceStable(sortedParts, func(i, j int) bool {
 			return sortedParts[i].PartOrder < sortedParts[j].PartOrder
 		})
