@@ -337,7 +337,13 @@ export class MediaUseCase {
     if (cmd.addAsSaga && cmd.sagaParts && cmd.sagaParts.length > 1) {
       const sagaId = `saga_${crypto.randomBytes(6).toString('hex')}`;
       const sagaTitle = (cmd.sagaName || title).trim();
-      const firstPart = cmd.sagaParts[0];
+      const sortedParts = [...cmd.sagaParts].sort((a, b) => a.partOrder - b.partOrder);
+      const firstPart = sortedParts[0];
+      const partYears = sortedParts
+        .map((p) => p.releaseYear)
+        .filter((y): y is number => typeof y === 'number' && y >= 1880 && y <= 2100);
+      const sagaReleaseYear =
+        partYears.length > 0 ? Math.min(...partYears) : (cmd.releaseYear ?? null);
 
       this.mediaRepo.create({
         id: sagaId,
@@ -351,14 +357,14 @@ export class MediaUseCase {
         externalUrl: sanitizeExternalUrl(firstPart.externalUrl) || cleanExternalUrl,
         posterUrl: sanitizeExternalUrl(firstPart.posterUrl) || cleanPosterUrl,
         posterTheme,
-        releaseYear: firstPart.releaseYear ?? cmd.releaseYear ?? null,
+        releaseYear: sagaReleaseYear,
         genres: cleanGenres || (firstPart.genres ?? []).join(', '),
       });
 
-      const sortedParts = [...cmd.sagaParts].sort((a, b) => a.partOrder - b.partOrder);
       let matchedPartId: string | null = null;
 
-      for (const part of sortedParts) {
+      for (let i = 0; i < sortedParts.length; i++) {
+        const part = sortedParts[i];
         const partId = `med_${crypto.randomBytes(6).toString('hex')}`;
         const partGenres =
           part.genres && part.genres.length > 0 ? part.genres.join(', ') : cleanGenres;
@@ -370,7 +376,7 @@ export class MediaUseCase {
           originalTitle: part.originalTitle?.trim() || null,
           isGroup: false,
           parentId: sagaId,
-          partOrder: part.partOrder,
+          partOrder: i + 1,
           externalId: part.externalId?.trim() || null,
           externalUrl: sanitizeExternalUrl(part.externalUrl),
           posterUrl: sanitizeExternalUrl(part.posterUrl) || cleanPosterUrl,

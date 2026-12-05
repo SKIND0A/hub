@@ -19,6 +19,7 @@ import { ScorePopover, type AnchorRect } from './ScorePopover';
 import { CommentTooltip, type CommentTooltipEntry } from './CommentTooltip';
 import {
   buildKinokinoWatchUrl,
+  formatSagaYear,
   isSafeLink,
   pluralizeParts,
 } from '../utils/mediaHelpers';
@@ -140,6 +141,11 @@ export function MediaPosterGrid({
         const watchUrl = buildKinokinoWatchUrl(item);
         const isConfirmingDelete = confirmDeleteId === item.id;
         const isGoldAvg = item.hasEleven && (item.averageScore ?? 0) >= 9.8;
+        const displayYear = item.isGroup
+          ? formatSagaYear(item)
+          : item.releaseYear
+            ? String(item.releaseYear)
+            : null;
 
         return (
           <Fragment key={item.id}>
@@ -235,7 +241,8 @@ export function MediaPosterGrid({
                       <button
                         type="button"
                         onClick={() => setConfirmDeleteId(item.id)}
-                        aria-label="Удалить тайтл"
+                        title={item.isGroup ? 'Удалить всю сагу' : 'Удалить тайтл'}
+                        aria-label={item.isGroup ? 'Удалить всю сагу' : 'Удалить тайтл'}
                         className="flex h-8 w-8 items-center justify-center rounded-lg border border-white/15 bg-black/60 text-white/75 opacity-0 backdrop-blur-sm transition group-hover:opacity-100 hover:border-rose-400/60 hover:bg-rose-500/80 hover:text-white focus:opacity-100"
                       >
                         <Trash2 className="h-3.5 w-3.5" />
@@ -269,9 +276,9 @@ export function MediaPosterGrid({
                         {item.title}
                       </span>
                     )}
-                    {item.releaseYear && (
+                    {displayYear && (
                       <span className="shrink-0 font-mono-num text-[11px] font-medium text-white/75">
-                        {item.releaseYear}
+                        {displayYear}
                       </span>
                     )}
                   </div>
@@ -468,11 +475,16 @@ export function MediaPosterGrid({
             {isExpanded && (
               <div className="col-span-full glass-surface overflow-hidden p-4">
                 <div className="mb-3 flex items-center justify-between gap-3 border-b border-[var(--border-divider)] pb-2.5">
-                  <div className="flex items-center gap-2">
+                  <div className="flex flex-wrap items-center gap-2">
                     <Layers className="h-4 w-4 text-[var(--accent-text)]" />
                     <h3 className="text-sm font-bold text-[var(--text-primary)]">
                       {item.title} — части саги ({item.parts.length})
                     </h3>
+                    {displayYear && (
+                      <span className="font-mono-num text-xs text-[var(--text-muted)]">
+                        {displayYear}
+                      </span>
+                    )}
                   </div>
                   <button
                     type="button"
@@ -631,6 +643,44 @@ export function MediaPosterGrid({
                               </div>
                             );
                           })}
+
+                          <div className="ml-1 flex items-center pl-1.5 border-l border-[var(--border-divider)]">
+                            {confirmDeleteId === part.id ? (
+                              <div className="inline-flex items-center gap-1">
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    onDelete(part.id);
+                                    setConfirmDeleteId(null);
+                                  }}
+                                  title="Подтвердить удаление части"
+                                  aria-label="Подтвердить удаление части"
+                                  className="rounded-md border border-[var(--danger-border)] bg-[var(--danger-bg)] p-1 text-[var(--danger-text)] transition hover:brightness-110"
+                                >
+                                  <Check className="h-3.5 w-3.5" />
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => setConfirmDeleteId(null)}
+                                  title="Отменить удаление"
+                                  aria-label="Отменить удаление"
+                                  className="kh-btn-secondary p-1"
+                                >
+                                  <X className="h-3.5 w-3.5" />
+                                </button>
+                              </div>
+                            ) : (
+                              <button
+                                type="button"
+                                onClick={() => setConfirmDeleteId(part.id)}
+                                title={`Удалить часть «${part.title}»`}
+                                aria-label={`Удалить часть «${part.title}»`}
+                                className="rounded-lg p-1.5 text-[var(--text-muted)] transition hover:bg-[var(--danger-bg)] hover:text-[var(--danger-icon)]"
+                              >
+                                <Trash2 className="h-3.5 w-3.5" />
+                              </button>
+                            )}
+                          </div>
                         </div>
                       </div>
                     );

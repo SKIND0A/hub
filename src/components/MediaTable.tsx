@@ -22,6 +22,7 @@ import {
   WATCHABLE_CATEGORIES,
   buildKinokinoWatchUrl,
   formatLinkLabel,
+  formatSagaYear,
   isSafeLink,
   pluralizeParts,
 } from '../utils/mediaHelpers';
@@ -252,7 +253,11 @@ export function MediaTable({
     );
   };
 
-  const renderDeleteCell = (itemId: string) => {
+  const renderDeleteCell = (
+    itemId: string,
+    tooltip = 'Удалить тайтл',
+    emphasize = false,
+  ) => {
     const isConfirming = confirmDeleteId === itemId;
     return (
       <td className={`px-2.5 ${cellPy} text-center align-middle`}>
@@ -264,6 +269,7 @@ export function MediaTable({
                 onDelete(itemId);
                 setConfirmDeleteId(null);
               }}
+              title="Подтвердить удаление"
               aria-label="Подтвердить удаление"
               className="rounded-md border border-[var(--danger-border)] bg-[var(--danger-bg)] p-1 text-[var(--danger-text)] transition hover:brightness-110"
             >
@@ -272,6 +278,7 @@ export function MediaTable({
             <button
               type="button"
               onClick={() => setConfirmDeleteId(null)}
+              title="Отменить удаление"
               aria-label="Отменить удаление"
               className="kh-btn-secondary p-1"
             >
@@ -282,8 +289,11 @@ export function MediaTable({
           <button
             type="button"
             onClick={() => setConfirmDeleteId(itemId)}
-            aria-label="Удалить тайтл"
-            className="rounded-lg p-1.5 text-[var(--text-faint)] transition hover:bg-[var(--danger-bg)] hover:text-[var(--danger-icon)]"
+            title={tooltip}
+            aria-label={tooltip}
+            className={`rounded-lg p-1.5 transition hover:bg-[var(--danger-bg)] hover:text-[var(--danger-icon)] ${
+              emphasize ? 'text-[var(--text-muted)]' : 'text-[var(--text-faint)]'
+            }`}
           >
             <Trash2 className="h-4 w-4" />
           </button>
@@ -422,6 +432,7 @@ export function MediaTable({
               if (item.isGroup) {
                 const isExpanded = Boolean(expandedSagas[item.id]);
                 const firstPart = item.parts[0];
+                const sagaYear = formatSagaYear(item);
 
                 return (
                   <Fragment key={item.id}>
@@ -460,7 +471,7 @@ export function MediaTable({
                           </button>
 
                           <div className="min-w-0">
-                            <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
+                            <div className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5">
                               <button
                                 type="button"
                                 onClick={() => onToggleSaga(item.id)}
@@ -470,6 +481,11 @@ export function MediaTable({
                               >
                                 {item.title}
                               </button>
+                              {sagaYear && (
+                                <span className="font-mono-num text-xs text-[var(--text-muted)]">
+                                  {sagaYear}
+                                </span>
+                              )}
                               <span className="inline-flex items-center gap-1 font-mono-num text-xs text-[var(--accent-text)]">
                                 <Layers className="h-3 w-3" />
                                 {pluralizeParts(item.parts.length)}
@@ -596,7 +612,7 @@ export function MediaTable({
                         {renderAverageBadge(item.averageScore, item.hasEleven)}
                       </td>
 
-                      {renderDeleteCell(item.id)}
+                      {renderDeleteCell(item.id, 'Удалить всю сагу')}
                     </tr>
 
                     {isExpanded &&
@@ -673,7 +689,7 @@ export function MediaTable({
                               {renderAverageBadge(part.averageScore, part.hasEleven)}
                             </td>
 
-                            {renderDeleteCell(part.id)}
+                            {renderDeleteCell(part.id, `Удалить часть «${part.title}»`, true)}
                           </tr>
                         );
                       })}

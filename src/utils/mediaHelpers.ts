@@ -55,3 +55,29 @@ export function pluralizeParts(n: number): string {
   if (mod10 >= 2 && mod10 <= 4 && (mod100 < 12 || mod100 > 14)) return `${n} части`;
   return `${n} частей`;
 }
+
+export function getEffectiveReleaseYear(item: MediaItemWithDetails): number | null {
+  if (!item.isGroup) {
+    return item.releaseYear ?? null;
+  }
+  const partYears = item.parts
+    .map((p) => p.releaseYear)
+    .filter((y): y is number => typeof y === 'number' && y >= 1880 && y <= 2100);
+  if (partYears.length > 0) {
+    return Math.min(...partYears);
+  }
+  return item.releaseYear ?? null;
+}
+
+export function formatSagaYear(item: MediaItemWithDetails): string | null {
+  const partYears = item.parts
+    .map((p) => p.releaseYear)
+    .filter((y): y is number => typeof y === 'number' && y >= 1880 && y <= 2100);
+
+  if (partYears.length > 0) {
+    const minYear = Math.min(...partYears);
+    const maxYear = Math.max(...partYears);
+    return minYear === maxYear ? String(minYear) : `${minYear}–${maxYear}`;
+  }
+  return item.releaseYear ? String(item.releaseYear) : null;
+}

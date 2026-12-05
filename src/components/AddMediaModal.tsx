@@ -1,8 +1,11 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import {
+  ArrowDown,
+  ArrowUp,
   Flame,
   Layers,
   Loader2,
+  Plus,
   Search,
   Sparkles,
   X,
@@ -24,6 +27,21 @@ interface AddMediaModalProps {
   currentUser: PublicUser;
   onClose: () => void;
   onCreated: (category: MediaCategory) => void;
+}
+
+interface EditableSagaPart extends MetadataPartSuggestion {
+  uid: string;
+  selected: boolean;
+}
+
+function toEditableParts(parts: MetadataPartSuggestion[]): EditableSagaPart[] {
+  return [...parts]
+    .sort((a, b) => a.partOrder - b.partOrder)
+    .map((p, idx) => ({
+      ...p,
+      uid: `part_${idx}_${p.externalId || idx}`,
+      selected: true,
+    }));
 }
 
 export function AddMediaModal({
@@ -50,9 +68,10 @@ export function AddMediaModal({
   const [initialScore, setInitialScore] = useState<number | null>(null);
   const [initialComment, setInitialComment] = useState('');
 
-  // Saga detection state (loaded lazily on item click to conserve API quota)
+  // Saga detection & interactive part editing state
   const [detectedSagaName, setDetectedSagaName] = useState<string | null>(null);
-  const [detectedSagaParts, setDetectedSagaParts] = useState<MetadataPartSuggestion[]>([]);
+  const [sagaNameInput, setSagaNameInput] = useState('');
+  const [editableSagaParts, setEditableSagaParts] = useState<EditableSagaPart[]>([]);
   const [loadingSequels, setLoadingSequels] = useState(false);
   const [addAsSaga, setAddAsSaga] = useState(false);
   const [hasSearched, setHasSearched] = useState(false);
@@ -68,6 +87,21 @@ export function AddMediaModal({
     document.addEventListener('keydown', onKeyDown);
     return () => document.removeEventListener('keydown', onKeyDown);
   }, [onClose]);
+
+  const selectedSagaParts = useMemo(
+    () => editableSagaParts.filter((p) => p.selected),
+    [editableSagaParts],
+  );
+
+  const computedSagaYearSpan = useMemo(() => {
+    const years = selectedSagaParts
+      .map((p) => p.releaseYear)
+      .filter((y): y is number => typeof y === 'number' && y >= 1880 && y <= 2100);
+    if (years.length === 0) return null;
+    const min = Math.min(...years);
+    const max = Math.max(...years);
+    return min === max ? String(min) : `${min}–${max}`;
+  }, [selectedSagaParts]);
 
   const handleManualSearch = async () => {
     const trimmed = query.trim();
@@ -112,14 +146,16 @@ export function AddMediaModal({
 
     if (item.sagaName && item.sagaParts.length > 1) {
       setDetectedSagaName(item.sagaName);
-      setDetectedSagaParts(item.sagaParts);
+      setSagaNameInput(item.sagaName);
+      setEditableSagaParts(toEditableParts(item.sagaParts));
       setAddAsSaga(false);
       setLoadingSequels(false);
       return;
     }
 
     setDetectedSagaName(null);
-    setDetectedSagaParts([]);
+    setSagaNameInput('');
+    setEditableSagaParts([]);
     setAddAsSaga(false);
 
     // Lazy-load sequels/prequels ONLY when the user clicks a result
@@ -144,7 +180,8 @@ export function AddMediaModal({
       if (sequelReqIdRef.current !== reqId) return;
       if (sequels.sagaName && sequels.sagaParts.length > 1) {
         setDetectedSagaName(sequels.sagaName);
-        setDetectedSagaParts(sequels.sagaParts);
+        setSagaNameInput(sequels.sagaName);
+        setEditableSagaParts(toEditableParts(sequels.sagaParts));
       }
     } catch {
       // Non-fatal: single item can still be added normally
@@ -155,6 +192,54 @@ export function AddMediaModal({
     }
   };
 
+  const togglePartSelected = (uid: string) => {
+    setEditableSagaParts((prev) =>
+      prev.map((p) => (p.uid === uid ? { ...p, selected: !p.selected } : p)),
+    );
+  };
+
+  const updatePartField = (
+    uid: string,
+    patch: Partial<Pick<EditableSagaPart, 'title' | 'releaseYear'>>,
+  ) => {
+    setEditableSagaParts((prev) =>
+      prev.map((p) => (p.uid === uid ? { ...p, ...patch } : p)),
+    );
+  };
+
+  const movePart = (index: number, delta: -1 | 1) => {
+    setEditableSagaParts((prev) => {
+      const target = index + delta;
+      if (target < 0 || target >= prev.length) return prev;
+      const copy = [...prev];
+      const [moved] = copy.splice(index, 1);
+      copy.splice(target, 0, moved);
+      return copy;
+    });
+  };
+
+  const handleAddManualPart = () => {
+    const nextIdx = editableSagaParts.length + 1;
+    setEditableSagaParts((prev) => [
+      ...prev,
+      {
+        uid: `manual_${Date.now()}_${nextIdx}`,
+        externalId: '',
+        title: `${sagaNameInput.trim() || title.trim() || 'Часть'} ${nextIdx}`,
+        originalTitle: null,
+        releaseYear: null,
+        posterUrl: posterUrl.trim() || null,
+        externalUrl: '',
+        genres: genres
+          .split(',')
+          .map((g) => g.trim())
+          .filter(Boolean),
+        partOrder: nextIdx,
+        selected: true,
+      },
+    ]);
+  };
+
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!title.trim()) {
@@ -162,15 +247,50 @@ export function AddMediaModal({
       return;
     }
 
+    if (addAsSaga) {
+      const validSelected = editableSagaParts.filter(
+        (p) => p.selected && p.title.trim().length > 0,
+      );
+      if (validSelected.length < 2) {
+        setError(
+          'Выберите минимум 2 части для саги или снимите галочку «Добавить как сагу»',
+        );
+        return;
+      }
+    }
+
     setSubmitting(true);
     setError(null);
     try {
       const parsedYear = releaseYear.trim() ? parseInt(releaseYear.trim(), 10) : null;
+      const validSelectedParts = editableSagaParts
+        .filter((p) => p.selected && p.title.trim().length > 0)
+        .map((p, idx): MetadataPartSuggestion => ({
+          externalId: p.externalId,
+          title: p.title.trim(),
+          originalTitle: p.originalTitle,
+          releaseYear: p.releaseYear,
+          posterUrl: p.posterUrl,
+          externalUrl: p.externalUrl,
+          genres: p.genres,
+          partOrder: idx + 1,
+        }));
+
+      const sagaPartYears = validSelectedParts
+        .map((p) => p.releaseYear)
+        .filter((y): y is number => typeof y === 'number' && y >= 1880 && y <= 2100);
+      const effectiveYear =
+        addAsSaga && sagaPartYears.length > 0
+          ? Math.min(...sagaPartYears)
+          : parsedYear && Number.isFinite(parsedYear)
+            ? parsedYear
+            : null;
+
       await api.createMedia({
         category,
         title: title.trim(),
         originalTitle: originalTitle.trim() || null,
-        releaseYear: parsedYear && Number.isFinite(parsedYear) ? parsedYear : null,
+        releaseYear: effectiveYear,
         genres,
         externalId: externalId.trim() || null,
         externalUrl: externalUrl.trim() || null,
@@ -178,9 +298,9 @@ export function AddMediaModal({
         posterTheme,
         initialScore,
         initialComment: initialComment.trim() || null,
-        addAsSaga: addAsSaga && detectedSagaParts.length > 1,
-        sagaName: detectedSagaName,
-        sagaParts: addAsSaga ? detectedSagaParts : undefined,
+        addAsSaga: addAsSaga && validSelectedParts.length > 1,
+        sagaName: addAsSaga ? sagaNameInput.trim() || detectedSagaName || title.trim() : null,
+        sagaParts: addAsSaga ? validSelectedParts : undefined,
       });
       onCreated(category);
     } catch (err) {
@@ -189,6 +309,8 @@ export function AddMediaModal({
       setSubmitting(false);
     }
   };
+
+  let runningSelectedOrder = 0;
 
   return (
     <div
@@ -200,7 +322,7 @@ export function AddMediaModal({
         if (e.target === e.currentTarget) onClose();
       }}
     >
-      <div className="glass-surface flex max-h-[92vh] w-full max-w-[760px] flex-col overflow-hidden bg-[var(--bg-surface-solid)] shadow-2xl">
+      <div className="glass-surface flex max-h-[92vh] w-full max-w-[780px] flex-col overflow-hidden bg-[var(--bg-surface-solid)] shadow-2xl">
         {/* Modal Header */}
         <div className="flex items-center justify-between border-b border-[var(--border-subtle)] px-6 py-4">
           <h2 className="text-xl font-extrabold tracking-tight text-[var(--text-primary)]">
@@ -346,7 +468,7 @@ export function AddMediaModal({
             )}
           </div>
 
-          {/* Detected Saga Group Option (lazy-loaded on click) */}
+          {/* Detected Saga Group Option + Interactive Part Selection */}
           {loadingSequels && (
             <div className="kh-panel flex items-center gap-2 px-3.5 py-2.5 text-xs text-[var(--text-muted)]">
               <Loader2 className="h-3.5 w-3.5 animate-spin text-[var(--accent-text)]" />
@@ -354,25 +476,189 @@ export function AddMediaModal({
             </div>
           )}
 
-          {!loadingSequels && detectedSagaName && detectedSagaParts.length > 1 && (
-            <label className="flex cursor-pointer items-start gap-3 rounded-xl border border-[var(--accent-border)] bg-[var(--accent-soft)] p-3.5">
-              <input
-                type="checkbox"
-                checked={addAsSaga}
-                onChange={(e) => setAddAsSaga(e.target.checked)}
-                className="mt-0.5 h-4 w-4 rounded"
-              />
-              <div className="text-xs">
-                <div className="flex items-center gap-1.5 font-semibold text-[var(--text-primary)]">
-                  <Layers className="h-3.5 w-3.5 text-[var(--accent-text)]" />
-                  Найдено {detectedSagaParts.length} частей саги — добавить все разом в группу «
-                  {detectedSagaName}»
+          {!loadingSequels && detectedSagaName && editableSagaParts.length > 1 && (
+            <div className="rounded-xl border border-[var(--accent-border)] bg-[var(--accent-soft)] p-3.5">
+              <label className="flex cursor-pointer items-start gap-3">
+                <input
+                  type="checkbox"
+                  checked={addAsSaga}
+                  onChange={(e) => setAddAsSaga(e.target.checked)}
+                  className="mt-0.5 h-4 w-4 rounded"
+                />
+                <div className="min-w-0 flex-1 text-xs">
+                  <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 font-semibold text-[var(--text-primary)]">
+                    <span className="inline-flex items-center gap-1.5">
+                      <Layers className="h-3.5 w-3.5 text-[var(--accent-text)]" />
+                      Найдено {editableSagaParts.length} частей саги — добавить как группу
+                    </span>
+                    {computedSagaYearSpan && (
+                      <span className="rounded-md bg-[var(--bg-surface-solid)] px-1.5 py-0.5 font-mono-num text-[11px] text-[var(--text-muted)]">
+                        {computedSagaYearSpan}
+                      </span>
+                    )}
+                  </div>
+                  {!addAsSaga && (
+                    <p className="mt-1 text-[var(--text-secondary)]">
+                      {editableSagaParts
+                        .map(
+                          (p, i) =>
+                            `${i + 1}. ${p.title}${p.releaseYear ? ` (${p.releaseYear})` : ''}`,
+                        )
+                        .join(' · ')}
+                    </p>
+                  )}
                 </div>
-                <p className="mt-1 text-[var(--text-secondary)]">
-                  {detectedSagaParts.map((p) => `${p.partOrder}. ${p.title}`).join(' · ')}
-                </p>
-              </div>
-            </label>
+              </label>
+
+              {addAsSaga && (
+                <div className="mt-3 space-y-3 border-t border-[var(--border-divider)] pt-3">
+                  {/* Saga Name + Quick Select All / None */}
+                  <div className="flex flex-wrap items-end justify-between gap-2">
+                    <div className="min-w-[200px] flex-1">
+                      <label className="mb-1 block font-mono-num text-[10px] uppercase tracking-wider text-[var(--text-muted)]">
+                        Название саги
+                      </label>
+                      <input
+                        type="text"
+                        value={sagaNameInput}
+                        onChange={(e) => setSagaNameInput(e.target.value)}
+                        placeholder="Название группы саги"
+                        className="kh-input w-full px-3 py-1.5 text-xs font-semibold"
+                      />
+                    </div>
+                    <div className="flex items-center gap-1.5">
+                      <span className="font-mono-num text-[11px] text-[var(--text-secondary)]">
+                        Выбрано {selectedSagaParts.length}/{editableSagaParts.length}
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setEditableSagaParts((prev) =>
+                            prev.map((p) => ({ ...p, selected: true })),
+                          )
+                        }
+                        className="kh-btn-secondary px-2 py-1 text-[11px] font-medium"
+                      >
+                        Все
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setEditableSagaParts((prev) =>
+                            prev.map((p) => ({ ...p, selected: false })),
+                          )
+                        }
+                        className="kh-btn-secondary px-2 py-1 text-[11px] font-medium"
+                      >
+                        Снять
+                      </button>
+                    </div>
+                  </div>
+
+                  {/* Interactive Parts Checklist */}
+                  <div className="max-h-[240px] space-y-1.5 overflow-y-auto pr-1">
+                    {editableSagaParts.map((part, idx) => {
+                      const orderNum = part.selected ? ++runningSelectedOrder : null;
+                      return (
+                        <div
+                          key={part.uid}
+                          className={`flex items-center gap-2 rounded-lg border px-2.5 py-2 transition ${
+                            part.selected
+                              ? 'border-[var(--border-strong)] bg-[var(--bg-surface-solid)]'
+                              : 'border-[var(--border-subtle)] bg-[var(--bg-subtle)] opacity-55'
+                          }`}
+                        >
+                          <input
+                            type="checkbox"
+                            checked={part.selected}
+                            onChange={() => togglePartSelected(part.uid)}
+                            aria-label={`Выбрать часть ${part.title}`}
+                            className="h-4 w-4 shrink-0 cursor-pointer rounded"
+                          />
+
+                          <span className="w-5 shrink-0 text-center font-mono-num text-[11px] font-semibold text-[var(--text-faint)]">
+                            {orderNum ? `${orderNum}.` : '—'}
+                          </span>
+
+                          <PosterArtwork
+                            title={part.title}
+                            posterUrl={part.posterUrl}
+                            theme={posterTheme}
+                            size="xs"
+                          />
+
+                          <input
+                            type="text"
+                            value={part.title}
+                            onChange={(e) =>
+                              updatePartField(part.uid, { title: e.target.value })
+                            }
+                            placeholder="Название части"
+                            className="kh-input min-w-0 flex-1 px-2.5 py-1 text-xs font-medium"
+                          />
+
+                          <input
+                            type="number"
+                            min={1880}
+                            max={2100}
+                            value={part.releaseYear ?? ''}
+                            onChange={(e) => {
+                              const raw = e.target.value.trim();
+                              const num = raw ? parseInt(raw, 10) : null;
+                              updatePartField(part.uid, {
+                                releaseYear: num && Number.isFinite(num) ? num : null,
+                              });
+                            }}
+                            placeholder="Год"
+                            aria-label={`Год выхода части ${part.title}`}
+                            className="kh-input w-[70px] shrink-0 px-2 py-1 font-mono-num text-xs"
+                          />
+
+                          <div className="flex shrink-0 items-center gap-0.5">
+                            <button
+                              type="button"
+                              disabled={idx === 0}
+                              onClick={() => movePart(idx, -1)}
+                              title="Поднять выше"
+                              aria-label="Поднять часть выше"
+                              className="kh-btn-secondary flex h-6 w-6 items-center justify-center disabled:opacity-30"
+                            >
+                              <ArrowUp className="h-3 w-3" />
+                            </button>
+                            <button
+                              type="button"
+                              disabled={idx === editableSagaParts.length - 1}
+                              onClick={() => movePart(idx, 1)}
+                              title="Опустить ниже"
+                              aria-label="Опустить часть ниже"
+                              className="kh-btn-secondary flex h-6 w-6 items-center justify-center disabled:opacity-30"
+                            >
+                              <ArrowDown className="h-3 w-3" />
+                            </button>
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+
+                  <div className="flex flex-wrap items-center justify-between gap-2 pt-0.5">
+                    <button
+                      type="button"
+                      onClick={handleAddManualPart}
+                      className="kh-btn-secondary inline-flex items-center gap-1 px-2.5 py-1 text-[11px] font-semibold"
+                    >
+                      <Plus className="h-3 w-3" />
+                      Добавить часть вручную
+                    </button>
+                    {selectedSagaParts.length < 2 && (
+                      <span className="text-[11px] font-medium text-[var(--danger-text)]">
+                        Нужно минимум 2 выбранные части
+                      </span>
+                    )}
+                  </div>
+                </div>
+              )}
+            </div>
           )}
 
           {/* Editable Form + Live Poster Preview */}
@@ -568,14 +854,14 @@ export function AddMediaModal({
             </button>
             <button
               type="submit"
-              disabled={submitting}
+              disabled={submitting || (addAsSaga && selectedSagaParts.length < 2)}
               className="kh-btn-primary flex items-center gap-1.5 px-5 py-2 text-xs font-bold disabled:opacity-60"
             >
               <Sparkles className="h-3.5 w-3.5" />
               {submitting
                 ? 'Сохраняем…'
                 : addAsSaga
-                  ? `Добавить сагу (${detectedSagaParts.length} ч.)`
+                  ? `Добавить сагу (${selectedSagaParts.length} ч.)`
                   : 'Добавить в Кинохаб'}
             </button>
           </div>

@@ -623,17 +623,37 @@ func (m *MediaUseCase) CreateMedia(ctx context.Context, in CreateMediaInput, act
 	}
 
 	if in.AddAsSaga && len(in.SagaParts) > 1 {
+		sortedParts := append([]SagaPartInput(nil), in.SagaParts...)
+		sort.SliceStable(sortedParts, func(i, j int) bool {
+			return sortedParts[i].PartOrder < sortedParts[j].PartOrder
+		})
+
 		sagaID := randomID("saga")
 		sagaTitle := title
 		if in.SagaName != nil && strings.TrimSpace(*in.SagaName) != "" {
 			sagaTitle = strings.TrimSpace(*in.SagaName)
 		}
 		extID := "saga-" + sagaID
-		first := in.SagaParts[0]
+		first := sortedParts[0]
 		firstURL := domain.SanitizeExternalURL(&first.ExternalURL)
 		if firstURL == nil {
 			firstURL = domain.SanitizeExternalURL(in.ExternalURL)
 		}
+
+		var sagaReleaseYear *int
+		for _, p := range sortedParts {
+			if p.ReleaseYear != nil && *p.ReleaseYear > 0 {
+				if sagaReleaseYear == nil || *p.ReleaseYear < *sagaReleaseYear {
+					v := *p.ReleaseYear
+					sagaReleaseYear = &v
+				}
+			}
+		}
+		if sagaReleaseYear == nil && in.ReleaseYear != nil && *in.ReleaseYear > 0 {
+			v := *in.ReleaseYear
+			sagaReleaseYear = &v
+		}
+
 		_, err := m.media.Create(ctx, domain.MediaItem{
 			ID:            sagaID,
 			Category:      cat,
@@ -644,16 +664,16 @@ func (m *MediaUseCase) CreateMedia(ctx context.Context, in CreateMediaInput, act
 			ExternalURL:   firstURL,
 			PosterURL:     domain.SanitizeExternalURL(in.PosterURL),
 			PosterTheme:   theme,
-			ReleaseYear:   first.ReleaseYear,
+			ReleaseYear:   sagaReleaseYear,
 			Genres:        genres,
 		})
 		if err != nil {
 			return "", false, err
 		}
 
-		for _, p := range in.SagaParts {
+		for i, p := range sortedParts {
 			pID := randomID("med")
-			order := p.PartOrder
+			order := i + 1
 			var pExtID *string
 			if strings.TrimSpace(p.ExternalID) != "" {
 				v := strings.TrimSpace(p.ExternalID)

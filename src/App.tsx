@@ -43,6 +43,7 @@ import { ProfileModal } from './components/ProfileModal';
 import { SettingsModal } from './components/SettingsModal';
 import { UserSignatureIcon } from './components/UserBadge';
 import { PosterArtwork } from './components/PosterArtwork';
+import { getEffectiveReleaseYear } from './utils/mediaHelpers';
 
 const CATEGORY_ICONS: Record<MediaCategory, typeof Film> = {
   MOVIE: Film,
@@ -402,7 +403,9 @@ export default function App() {
       return [...result].sort((a, b) => a.title.localeCompare(b.title, 'ru'));
     }
     if (sortMode === 'year_desc') {
-      return [...result].sort((a, b) => (b.releaseYear ?? 0) - (a.releaseYear ?? 0));
+      return [...result].sort(
+        (a, b) => (getEffectiveReleaseYear(b) ?? 0) - (getEffectiveReleaseYear(a) ?? 0),
+      );
     }
     return result;
   }, [items, searchQuery, selectedGenres, onlyUnwatched, sortMode, currentUser]);
