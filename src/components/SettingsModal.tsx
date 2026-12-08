@@ -3,17 +3,20 @@ import {
   Check,
   Database,
   Download,
+  HardDrive,
   LayoutGrid,
   List,
   Loader2,
   PanelLeft,
   PanelTop,
+  Plus,
   RotateCcw,
   SlidersHorizontal,
   Table2,
+  Trash2,
   X,
 } from 'lucide-react';
-import { api } from '../api/client';
+import { api, type DatabaseBackupInfo } from '../api/client';
 import {
   DEFAULT_APPEARANCE,
   HEADER_STATS_OPTIONS,
@@ -52,7 +55,12 @@ export function SettingsModal({
   onClose,
 }: SettingsModalProps) {
   const [downloadingDb, setDownloadingDb] = useState(false);
+  const [creatingBackup, setCreatingBackup] = useState(false);
+  const [loadingBackups, setLoadingBackups] = useState(false);
+  const [backups, setBackups] = useState<DatabaseBackupInfo[]>([]);
+  const [busyBackupName, setBusyBackupName] = useState<string | null>(null);
   const [dbError, setDbError] = useState<string | null>(null);
+  const [dbSuccess, setDbSuccess] = useState<string | null>(null);
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -62,9 +70,30 @@ export function SettingsModal({
     return () => document.removeEventListener('keydown', onKey);
   }, [onClose]);
 
+  useEffect(() => {
+    if (!isAdmin) return;
+    let cancelled = false;
+    setLoadingBackups(true);
+    api
+      .adminListBackups()
+      .then((res) => {
+        if (!cancelled) setBackups(res.backups ?? []);
+      })
+      .catch(() => {
+        // Ignore initial backup list error
+      })
+      .finally(() => {
+        if (!cancelled) setLoadingBackups(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [isAdmin]);
+
   const handleDownloadDatabase = async () => {
     setDownloadingDb(true);
     setDbError(null);
+    setDbSuccess(null);
     try {
       await api.adminDownloadDatabase();
     } catch (err) {
@@ -72,6 +101,63 @@ export function SettingsModal({
     } finally {
       setDownloadingDb(false);
     }
+  };
+
+  const handleCreateBackup = async () => {
+    setCreatingBackup(true);
+    setDbError(null);
+    setDbSuccess(null);
+    try {
+      const res = await api.adminCreateBackup();
+      setBackups(res.backups ?? []);
+      setDbSuccess('Бэкап базы создан и сохранён в data/backups');
+    } catch (err) {
+      setDbError(err instanceof Error ? err.message : 'Не удалось создать бэкап');
+    } finally {
+      setCreatingBackup(false);
+    }
+  };
+
+  const handleDownloadBackup = async (name: string) => {
+    setBusyBackupName(name);
+    setDbError(null);
+    try {
+      await api.adminDownloadBackup(name);
+    } catch (err) {
+      setDbError(err instanceof Error ? err.message : 'Не удалось скачать бэкап');
+    } finally {
+      setBusyBackupName(null);
+    }
+  };
+
+  const handleDeleteBackup = async (name: string) => {
+    setBusyBackupName(name);
+    setDbError(null);
+    setDbSuccess(null);
+    try {
+      const res = await api.adminDeleteBackup(name);
+      setBackups(res.backups ?? []);
+    } catch (err) {
+      setDbError(err instanceof Error ? err.message : 'Не удалось удалить бэкап');
+    } finally {
+      setBusyBackupName(null);
+    }
+  };
+
+  const formatBytes = (bytes: number): string => {
+    if (bytes >= 1024 * 1024) return `${(bytes / (1024 * 1024)).toFixed(1)} МБ`;
+    return `${Math.max(1, Math.round(bytes / 1024))} КБ`;
+  };
+
+  const formatBackupDate = (iso: string): string => {
+    const d = new Date(iso);
+    if (Number.isNaN(d.getTime())) return iso;
+    return d.toLocaleString('ru-RU', {
+      day: '2-digit',
+      month: '2-digit',
+      hour: '2-digit',
+      minute: '2-digit',
+    });
   };
 
   const isDefault =
@@ -386,21 +472,21 @@ export function SettingsModal({
             </div>
           </section>
 
-          {/* 6. Database Export (Admin Only) */}
+          {/* 6. Database Export & Backups (Admin Only) */}
           {isAdmin && (
-            <section className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-subtle)] p-4">
+            <section className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-subtle)] p-4 space-y-3.5">
               <div className="flex items-start gap-3">
                 <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg border border-[var(--accent-border)] bg-[var(--accent-soft)] text-[var(--accent-text)]">
                   <Database className="h-4 w-4" />
                 </div>
                 <div className="min-w-0 flex-1">
                   <h3 className="text-xs font-bold uppercase tracking-wider text-[var(--text-primary)]">
-                    База данных SQLite
+                    База данных и бэкапы
                   </h3>
                   <p className="mt-1 text-[11px] leading-relaxed text-[var(--text-muted)]">
-                    Скачать цельный файл <span className="font-mono-num">sqlite.db</span> со всеми
-                    участниками, тайтлами, оценками и комментариями для переноса в{' '}
-                    <span className="font-mono-num">data/sqlite.db</span>.
+                    Автобэкапы создаются каждые 6 часов в{' '}
+                    <span className="font-mono-num">data/backups</span> (хранятся последние 20
+                    копий). Можно также создать копию вручную или скачать текущую базу.
                   </p>
 
                   {dbError && (
@@ -408,21 +494,113 @@ export function SettingsModal({
                       {dbError}
                     </p>
                   )}
+                  {dbSuccess && (
+                    <p className="mt-2 text-[11px] font-medium text-[var(--success-text)]">
+                      {dbSuccess}
+                    </p>
+                  )}
 
-                  <button
-                    type="button"
-                    disabled={downloadingDb}
-                    onClick={() => void handleDownloadDatabase()}
-                    className="kh-btn-accent mt-3 inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold disabled:opacity-50"
-                  >
-                    {downloadingDb ? (
-                      <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                    ) : (
-                      <Download className="h-3.5 w-3.5" />
-                    )}
-                    {downloadingDb ? 'Собираю файл...' : 'Скачать sqlite.db'}
-                  </button>
+                  <div className="mt-3 flex flex-wrap items-center gap-2">
+                    <button
+                      type="button"
+                      disabled={creatingBackup}
+                      onClick={() => void handleCreateBackup()}
+                      className="kh-btn-accent inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold disabled:opacity-50"
+                    >
+                      {creatingBackup ? (
+                        <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                      ) : (
+                        <Plus className="h-3.5 w-3.5" />
+                      )}
+                      {creatingBackup ? 'Создаю...' : 'Создать бэкап'}
+                    </button>
+
+                    <button
+                      type="button"
+                      disabled={downloadingDb}
+                      onClick={() => void handleDownloadDatabase()}
+                      className="kh-btn-secondary inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold disabled:opacity-50"
+                    >
+                      {downloadingDb ? (
+                        <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                      ) : (
+                        <Download className="h-3.5 w-3.5" />
+                      )}
+                      {downloadingDb ? 'Собираю...' : 'Скачать sqlite.db'}
+                    </button>
+                  </div>
                 </div>
+              </div>
+
+              {/* Stored Server Backups List */}
+              <div className="border-t border-[var(--border-divider)] pt-3">
+                <div className="mb-2 flex items-center justify-between text-[11px] text-[var(--text-muted)]">
+                  <span className="inline-flex items-center gap-1.5 font-semibold text-[var(--text-secondary)]">
+                    <HardDrive className="h-3.5 w-3.5" />
+                    Сохранённые копии ({backups.length})
+                  </span>
+                  {loadingBackups && <Loader2 className="h-3 w-3 animate-spin" />}
+                </div>
+
+                {backups.length === 0 ? (
+                  <p className="text-[11px] text-[var(--text-faint)]">
+                    Копий пока нет — нажмите «Создать бэкап» или дождитесь автобэкапа.
+                  </p>
+                ) : (
+                  <div className="max-h-48 space-y-1.5 overflow-y-auto pr-1">
+                    {backups.map((b) => {
+                      const isAuto = b.name.includes('-auto');
+                      const isBusy = busyBackupName === b.name;
+                      return (
+                        <div
+                          key={b.name}
+                          className="flex items-center justify-between gap-2 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface-solid)] px-2.5 py-1.5"
+                        >
+                          <div className="min-w-0">
+                            <div className="flex items-center gap-1.5">
+                              <span className="font-mono-num text-[11px] font-semibold text-[var(--text-primary)]">
+                                {formatBackupDate(b.createdAt)}
+                              </span>
+                              <span className="text-[10px] font-medium text-[var(--accent-text)]">
+                                {isAuto ? '· авто' : '· вручную'}
+                              </span>
+                            </div>
+                            <p className="truncate font-mono-num text-[10px] text-[var(--text-muted)]">
+                              {formatBytes(b.sizeBytes)} · {b.name}
+                            </p>
+                          </div>
+
+                          <div className="flex shrink-0 items-center gap-1">
+                            <button
+                              type="button"
+                              disabled={isBusy}
+                              onClick={() => void handleDownloadBackup(b.name)}
+                              title={`Скачать ${b.name}`}
+                              aria-label={`Скачать ${b.name}`}
+                              className="kh-btn-secondary flex h-7 w-7 items-center justify-center disabled:opacity-50"
+                            >
+                              {isBusy ? (
+                                <Loader2 className="h-3 w-3 animate-spin" />
+                              ) : (
+                                <Download className="h-3 w-3" />
+                              )}
+                            </button>
+                            <button
+                              type="button"
+                              disabled={isBusy}
+                              onClick={() => void handleDeleteBackup(b.name)}
+                              title={`Удалить ${b.name}`}
+                              aria-label={`Удалить ${b.name}`}
+                              className="kh-btn-secondary flex h-7 w-7 items-center justify-center hover:border-[var(--danger-border)] hover:text-[var(--danger-icon)] disabled:opacity-50"
+                            >
+                              <Trash2 className="h-3 w-3" />
+                            </button>
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
               </div>
             </section>
           )}

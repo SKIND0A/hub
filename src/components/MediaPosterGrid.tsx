@@ -151,7 +151,7 @@ export function MediaPosterGrid({
           <Fragment key={item.id}>
             <article
               id={`row-${item.id}`}
-              className={`glass-surface group flex flex-col overflow-hidden transition ${
+              className={`kh-fade-up glass-surface group flex flex-col overflow-hidden transition ${
                 isHighlighted
                   ? 'ring-2 ring-[var(--accent)]'
                   : 'hover:border-[var(--border-strong)]'

@@ -9,6 +9,12 @@ import type {
   PublicUser,
 } from '../types/media';
 
+export interface DatabaseBackupInfo {
+  name: string;
+  sizeBytes: number;
+  createdAt: string;
+}
+
 // Keep auth token strictly in JS memory (never localStorage/sessionStorage)
 let inMemoryToken: string | null = null;
 
@@ -133,6 +139,50 @@ export const api = {
     link.click();
     link.remove();
     setTimeout(() => URL.revokeObjectURL(url), 5000);
+  },
+
+  adminListBackups(): Promise<{ backups: DatabaseBackupInfo[] }> {
+    return apiRequest('/admin/database/backups');
+  },
+
+  adminCreateBackup(): Promise<{ backup: DatabaseBackupInfo; backups: DatabaseBackupInfo[] }> {
+    return apiRequest('/admin/database/backups', { method: 'POST' });
+  },
+
+  async adminDownloadBackup(name: string): Promise<void> {
+    const headers = new Headers();
+    headers.set('X-Requested-With', 'XMLHttpRequest');
+    if (inMemoryToken) {
+      headers.set('Authorization', `Bearer ${inMemoryToken}`);
+    }
+    const res = await fetch(`/api/admin/database/backups/${encodeURIComponent(name)}`, {
+      method: 'GET',
+      headers,
+      credentials: 'include',
+    });
+    if (!res.ok) {
+      const data = await res.json().catch(() => ({}));
+      throw new Error(
+        typeof data?.error === 'string'
+          ? data.error
+          : `Не удалось скачать бэкап (${res.status})`,
+      );
+    }
+    const blob = await res.blob();
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = name;
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 5000);
+  },
+
+  adminDeleteBackup(name: string): Promise<{ ok: boolean; backups: DatabaseBackupInfo[] }> {
+    return apiRequest(`/admin/database/backups/${encodeURIComponent(name)}`, {
+      method: 'DELETE',
+    });
   },
 
   getHubOverview(): Promise<HubOverviewResponse> {

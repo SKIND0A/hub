@@ -10,11 +10,79 @@ import {
 } from '../../domain/entities.js';
 import { ADMIN_USERNAME, AppError, type AuthUseCase } from '../../usecase/authUseCase.js';
 import type { MediaUseCase } from '../../usecase/mediaUseCase.js';
+import type { DatabaseBackupInfo } from '../../repository/sqlite/database.js';
+
+export interface DatabaseBackupService {
+  createSnapshot: () => string;
+  listBackups: () => DatabaseBackupInfo[];
+  createBackup: () => DatabaseBackupInfo;
+  resolveBackupPath: (filename: string) => string | null;
+  deleteBackup: (filename: string) => boolean;
+}
 
 const SESSION_COOKIE_NAME = 'kinohub_session';
+const MAX_MEDIA_BODY_BYTES = 128 * 1024; // 128 KB max for adding a single title or saga
 
 interface AuthenticatedRequest extends Request {
   currentUser?: PublicUser;
+}
+
+class SlidingWindowRateLimiter {
+  private readonly hits = new Map<string, number[]>();
+  private readonly maxRequests: number;
+  private readonly windowMs: number;
+  private lastCleanup = Date.now();
+
+  constructor(maxRequests: number, windowMs: number) {
+    this.maxRequests = maxRequests;
+    this.windowMs = windowMs;
+  }
+
+  check(key: string): { allowed: boolean; retryAfterSec: number } {
+    const now = Date.now();
+    const cutoff = now - this.windowMs;
+
+    if (now - this.lastCleanup > this.windowMs && this.hits.size > 200) {
+      for (const [k, timestamps] of this.hits.entries()) {
+        const recent = timestamps.filter((t) => t > cutoff);
+        if (recent.length === 0) this.hits.delete(k);
+        else this.hits.set(k, recent);
+      }
+      this.lastCleanup = now;
+    }
+
+    const recent = (this.hits.get(key) ?? []).filter((t) => t > cutoff);
+    if (recent.length >= this.maxRequests) {
+      const oldest = recent[0];
+      const retryAfterSec = Math.max(1, Math.ceil((oldest + this.windowMs - now) / 1000));
+      this.hits.set(key, recent);
+      return { allowed: false, retryAfterSec };
+    }
+
+    recent.push(now);
+    this.hits.set(key, recent);
+    return { allowed: true, retryAfterSec: 0 };
+  }
+}
+
+function getClientKey(req: AuthenticatedRequest): string {
+  if (req.currentUser?.id) return `u:${req.currentUser.id}`;
+  return `ip:${req.ip || req.socket.remoteAddress || 'unknown'}`;
+}
+
+function createRateLimitMiddleware(
+  limiter: SlidingWindowRateLimiter,
+  message: string,
+) {
+  return (req: AuthenticatedRequest, res: Response, next: NextFunction) => {
+    const result = limiter.check(getClientKey(req));
+    if (!result.allowed) {
+      res.setHeader('Retry-After', String(result.retryAfterSec));
+      res.status(429).json({ error: message });
+      return;
+    }
+    next();
+  };
 }
 
 const loginSchema = z.object({
@@ -152,9 +220,22 @@ function parseCategoryParam(raw: unknown): MediaCategory {
 export function createApiRouter(
   authUseCase: AuthUseCase,
   mediaUseCase: MediaUseCase,
-  createSnapshot?: () => string,
+  backupService?: DatabaseBackupService,
 ): express.Router {
   const router = express.Router();
+
+  const loginRateLimit = createRateLimitMiddleware(
+    new SlidingWindowRateLimiter(10, 60_000),
+    'Слишком много попыток входа. Подождите минуту и попробуйте снова.',
+  );
+  const createMediaRateLimit = createRateLimitMiddleware(
+    new SlidingWindowRateLimiter(15, 60_000),
+    'Слишком много добавлений за минуту. Подождите немного и попробуйте снова.',
+  );
+  const mutationRateLimit = createRateLimitMiddleware(
+    new SlidingWindowRateLimiter(60, 60_000),
+    'Слишком много запросов. Подождите немного и попробуйте снова.',
+  );
 
   const requireAuth = async (
     req: AuthenticatedRequest,
@@ -213,7 +294,7 @@ export function createApiRouter(
     }
   });
 
-  router.post('/auth/login', async (req, res, next) => {
+  router.post('/auth/login', loginRateLimit, async (req, res, next) => {
     try {
       const parsed = loginSchema.safeParse(req.body);
       if (!parsed.success) {
@@ -234,7 +315,7 @@ export function createApiRouter(
   });
 
   // Self profile customization (avatar PNG/JPG, name color, default icon & accent color)
-  router.put('/profile', requireAuth, (req: AuthenticatedRequest, res, next) => {
+  router.put('/profile', requireAuth, mutationRateLimit, (req: AuthenticatedRequest, res, next) => {
     try {
       const parsed = updateProfileSchema.safeParse(req.body);
       if (!parsed.success) {
@@ -263,7 +344,7 @@ export function createApiRouter(
   });
 
   // Admin account management (@serega assigns logins & passwords)
-  router.post('/admin/users', requireAuth, async (req: AuthenticatedRequest, res, next) => {
+  router.post('/admin/users', requireAuth, mutationRateLimit, async (req: AuthenticatedRequest, res, next) => {
     try {
       const parsed = adminCreateUserSchema.safeParse(req.body);
       if (!parsed.success) {
@@ -308,16 +389,16 @@ export function createApiRouter(
     }
   });
 
-  // Admin single-file SQLite database backup download
+  // Admin single-file SQLite database backup download & backup management
   router.get('/admin/database/download', requireAuth, (req: AuthenticatedRequest, res, next) => {
     try {
       if (req.currentUser!.username.toLowerCase() !== ADMIN_USERNAME) {
         throw new AppError('Доступно только администратору клуба (@serega)', 403);
       }
-      if (!createSnapshot) {
+      if (!backupService) {
         throw new AppError('Экспорт базы данных не настроен', 501);
       }
-      const snapshotPath = createSnapshot();
+      const snapshotPath = backupService.createSnapshot();
       res.setHeader('Content-Type', 'application/x-sqlite3');
       res.download(snapshotPath, 'sqlite.db', (err) => {
         fs.unlink(snapshotPath, () => {
@@ -332,6 +413,83 @@ export function createApiRouter(
     }
   });
 
+  router.get('/admin/database/backups', requireAuth, (req: AuthenticatedRequest, res, next) => {
+    try {
+      if (req.currentUser!.username.toLowerCase() !== ADMIN_USERNAME) {
+        throw new AppError('Доступно только администратору клуба (@serega)', 403);
+      }
+      if (!backupService) {
+        res.json({ backups: [] });
+        return;
+      }
+      res.json({ backups: backupService.listBackups() });
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  router.post(
+    '/admin/database/backups',
+    requireAuth,
+    mutationRateLimit,
+    (req: AuthenticatedRequest, res, next) => {
+      try {
+        if (req.currentUser!.username.toLowerCase() !== ADMIN_USERNAME) {
+          throw new AppError('Доступно только администратору клуба (@serega)', 403);
+        }
+        if (!backupService) {
+          throw new AppError('Резервное копирование не настроено', 501);
+        }
+        const created = backupService.createBackup();
+        res.status(201).json({ backup: created, backups: backupService.listBackups() });
+      } catch (err) {
+        next(err);
+      }
+    },
+  );
+
+  router.get('/admin/database/backups/:name', requireAuth, (req: AuthenticatedRequest, res, next) => {
+    try {
+      if (req.currentUser!.username.toLowerCase() !== ADMIN_USERNAME) {
+        throw new AppError('Доступно только администратору клуба (@serega)', 403);
+      }
+      if (!backupService) {
+        throw new AppError('Резервное копирование не настроено', 501);
+      }
+      const filePath = backupService.resolveBackupPath(req.params.name);
+      if (!filePath || !fs.existsSync(filePath)) {
+        throw new AppError('Бэкап не найден', 404);
+      }
+      res.setHeader('Content-Type', 'application/x-sqlite3');
+      res.download(filePath, req.params.name);
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  router.delete(
+    '/admin/database/backups/:name',
+    requireAuth,
+    mutationRateLimit,
+    (req: AuthenticatedRequest, res, next) => {
+      try {
+        if (req.currentUser!.username.toLowerCase() !== ADMIN_USERNAME) {
+          throw new AppError('Доступно только администратору клуба (@serega)', 403);
+        }
+        if (!backupService) {
+          throw new AppError('Резервное копирование не настроено', 501);
+        }
+        const deleted = backupService.deleteBackup(req.params.name);
+        if (!deleted) {
+          throw new AppError('Бэкап не найден', 404);
+        }
+        res.json({ ok: true, backups: backupService.listBackups() });
+      } catch (err) {
+        next(err);
+      }
+    },
+  );
+
   // Protected Hub & Media routes
   router.get('/hub', requireAuth, (_req, res) => {
     res.json(mediaUseCase.getHubOverview());
@@ -342,11 +500,28 @@ export function createApiRouter(
     res.json(mediaUseCase.getCategoryView(category));
   });
 
-  router.post('/media', requireAuth, (req: AuthenticatedRequest, res, next) => {
+  router.post('/media', requireAuth, createMediaRateLimit, (req: AuthenticatedRequest, res, next) => {
     try {
+      const contentLength = Number(req.headers['content-length'] ?? 0);
+      if (Number.isFinite(contentLength) && contentLength > MAX_MEDIA_BODY_BYTES) {
+        res.status(413).json({ error: 'Слишком большой запрос на добавление тайтла' });
+        return;
+      }
+      if (Array.isArray(req.body) || typeof req.body !== 'object' || req.body === null) {
+        res.status(400).json({
+          error: 'За один запрос можно добавить только один тайтл или одну сагу',
+        });
+        return;
+      }
+      if (Buffer.byteLength(JSON.stringify(req.body), 'utf8') > MAX_MEDIA_BODY_BYTES) {
+        res.status(413).json({ error: 'Слишком большой запрос на добавление тайтла' });
+        return;
+      }
       const parsed = createMediaSchema.safeParse(req.body);
       if (!parsed.success) {
-        res.status(400).json({ error: 'Некорректные данные тайтла' });
+        res.status(400).json({
+          error: 'Некорректные данные тайтла или превышен лимит частей саги (макс. 30)',
+        });
         return;
       }
       const result = mediaUseCase.createMedia(parsed.data, req.currentUser!.id);
@@ -356,7 +531,7 @@ export function createApiRouter(
     }
   });
 
-  router.put('/media/:id/score', requireAuth, (req: AuthenticatedRequest, res, next) => {
+  router.put('/media/:id/score', requireAuth, mutationRateLimit, (req: AuthenticatedRequest, res, next) => {
     try {
       const parsed = scoreSchema.safeParse(req.body);
       if (!parsed.success) {
@@ -376,7 +551,7 @@ export function createApiRouter(
     }
   });
 
-  router.delete('/media/:id', requireAuth, (req, res, next) => {
+  router.delete('/media/:id', requireAuth, mutationRateLimit, (req, res, next) => {
     try {
       mediaUseCase.deleteMedia(req.params.id);
       res.json({ ok: true });

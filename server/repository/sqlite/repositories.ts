@@ -150,6 +150,11 @@ export class SqliteUserRepository implements UserRepository {
     if (!created) {
       throw new Error('Failed to retrieve created user');
     }
+    try {
+      this.db.pragma('wal_checkpoint(PASSIVE)');
+    } catch {
+      // Best-effort flush
+    }
     return created;
   }
 
@@ -191,6 +196,11 @@ export class SqliteUserRepository implements UserRepository {
       this.db
         .prepare(`UPDATE users SET ${setClauses.join(', ')} WHERE id = ?`)
         .run(...values);
+      try {
+        this.db.pragma('wal_checkpoint(PASSIVE)');
+      } catch {
+        // Best-effort flush
+      }
     }
 
     return this.findById(id);
@@ -213,11 +223,25 @@ export class SqliteUserRepository implements UserRepository {
     const info = this.db
       .prepare('UPDATE users SET password_hash = ? WHERE id = ?')
       .run(passwordHash, id);
+    if (info.changes > 0) {
+      try {
+        this.db.pragma('wal_checkpoint(PASSIVE)');
+      } catch {
+        // Best-effort flush
+      }
+    }
     return info.changes > 0;
   }
 
   deleteById(id: string): boolean {
     const info = this.db.prepare('DELETE FROM users WHERE id = ?').run(id);
+    if (info.changes > 0) {
+      try {
+        this.db.pragma('wal_checkpoint(PASSIVE)');
+      } catch {
+        // Best-effort flush
+      }
+    }
     return info.changes > 0;
   }
 }
@@ -284,11 +308,23 @@ export class SqliteMediaRepository implements MediaRepository {
     if (!created) {
       throw new Error('Failed to retrieve created media item');
     }
+    try {
+      this.db.pragma('wal_checkpoint(PASSIVE)');
+    } catch {
+      // Best-effort flush
+    }
     return created;
   }
 
   deleteById(id: string): boolean {
     const info = this.db.prepare('DELETE FROM media_items WHERE id = ?').run(id);
+    if (info.changes > 0) {
+      try {
+        this.db.pragma('wal_checkpoint(PASSIVE)');
+      } catch {
+        // Best-effort flush
+      }
+    }
     return info.changes > 0;
   }
 
@@ -335,6 +371,11 @@ export class SqliteMediaRepository implements MediaRepository {
     const row = this.db
       .prepare('SELECT * FROM user_statuses WHERE user_id = ? AND media_item_id = ?')
       .get(userId, mediaItemId) as StatusRow;
+    try {
+      this.db.pragma('wal_checkpoint(PASSIVE)');
+    } catch {
+      // Best-effort flush
+    }
     return mapStatusRow(row);
   }
 }

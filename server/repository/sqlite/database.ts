@@ -6,10 +6,38 @@ import Database from 'better-sqlite3';
 import bcrypt from 'bcryptjs';
 import { SEED_MEDIA_ITEMS, SEED_SERIES, SEED_USERS } from './seedData.js';
 
-function resolveSqlitePath(databaseUrl?: string): string {
+export interface DatabaseBackupInfo {
+  name: string;
+  sizeBytes: number;
+  createdAt: string;
+}
+
+const BACKUP_FILE_RE = /^kinohub-backup-\d{8}-\d{6}(?:-[a-z0-9]+)?\.db$/;
+const MAX_BACKUPS_TO_KEEP = 20;
+
+export function resolveSqlitePath(databaseUrl?: string): string {
   const raw = (databaseUrl ?? 'file:./data/sqlite.db').trim();
   const stripped = raw.startsWith('file:') ? raw.slice(5) : raw;
   return path.isAbsolute(stripped) ? stripped : path.resolve(process.cwd(), stripped);
+}
+
+export function resolveBackupDir(databaseUrl?: string): string {
+  const envDir = process.env.BACKUP_DIR?.trim();
+  if (envDir) {
+    return path.isAbsolute(envDir) ? envDir : path.resolve(process.cwd(), envDir);
+  }
+  return path.join(path.dirname(resolveSqlitePath(databaseUrl)), 'backups');
+}
+
+export function checkpointDatabase(
+  db: Database.Database,
+  mode: 'PASSIVE' | 'TRUNCATE' = 'TRUNCATE',
+): void {
+  try {
+    db.pragma(`wal_checkpoint(${mode})`);
+  } catch {
+    // Ignore busy contention during best-effort checkpoint
+  }
 }
 
 export function initDatabase(databaseUrl?: string): Database.Database {
@@ -20,7 +48,10 @@ export function initDatabase(databaseUrl?: string): Database.Database {
   }
 
   const db = new Database(dbPath);
+  db.pragma('busy_timeout = 10000');
   db.pragma('journal_mode = WAL');
+  db.pragma('synchronous = FULL');
+  db.pragma('wal_autocheckpoint = 100');
   db.pragma('foreign_keys = ON');
 
   db.exec(`
@@ -120,6 +151,25 @@ function seedClubDataIfNeeded(db: Database.Database): void {
 
   if (applied?.value === '1') {
     replaceSeriesWithCleanSeedIfNeeded(db);
+    return;
+  }
+
+  // Never overwrite or re-seed an existing non-empty database (e.g. created by the Go backend)
+  const existingCounts = db
+    .prepare(
+      `SELECT
+        (SELECT COUNT(*) FROM users) AS usersCount,
+        (SELECT COUNT(*) FROM media_items) AS mediaCount`,
+    )
+    .get() as { usersCount: number; mediaCount: number };
+
+  if (existingCounts.usersCount > 0 && existingCounts.mediaCount > 0) {
+    const markExisting = db.prepare(`
+      INSERT INTO app_meta (key, value) VALUES (?, '1')
+      ON CONFLICT(key) DO UPDATE SET value = '1'
+    `);
+    markExisting.run(SEED_VERSION_KEY);
+    markExisting.run(SEED_SERIES_VERSION_KEY);
     return;
   }
 
@@ -313,10 +363,159 @@ function replaceSeriesWithCleanSeedIfNeeded(db: Database.Database): void {
 }
 
 export function createDatabaseSnapshot(db: Database.Database): string {
+  checkpointDatabase(db, 'PASSIVE');
   const filename = `kinohub-sqlite-${Date.now()}-${crypto.randomBytes(4).toString('hex')}.db`;
   const tempPath = path.join(os.tmpdir(), filename);
   const escaped = tempPath.replace(/'/g, "''");
   db.exec(`VACUUM INTO '${escaped}'`);
   return tempPath;
 }
+
+function formatBackupTimestamp(date: Date): string {
+  const pad = (n: number) => String(n).padStart(2, '0');
+  return `${date.getFullYear()}${pad(date.getMonth() + 1)}${pad(date.getDate())}-${pad(date.getHours())}${pad(date.getMinutes())}${pad(date.getSeconds())}`;
+}
+
+export function resolveBackupFilePath(backupDir: string, filename: string): string | null {
+  if (!BACKUP_FILE_RE.test(filename)) {
+    return null;
+  }
+  const baseDir = path.resolve(backupDir);
+  const resolved = path.resolve(baseDir, filename);
+  if (!resolved.startsWith(baseDir + path.sep)) {
+    return null;
+  }
+  return resolved;
+}
+
+export function listDatabaseBackups(backupDir: string): DatabaseBackupInfo[] {
+  const baseDir = path.resolve(backupDir);
+  if (!fs.existsSync(baseDir)) {
+    return [];
+  }
+  const entries = fs.readdirSync(baseDir, { withFileTypes: true });
+  const result: DatabaseBackupInfo[] = [];
+  for (const entry of entries) {
+    if (!entry.isFile() || !BACKUP_FILE_RE.test(entry.name)) continue;
+    const fullPath = path.resolve(baseDir, entry.name);
+    if (!fullPath.startsWith(baseDir + path.sep)) continue;
+    try {
+      const stat = fs.statSync(fullPath);
+      result.push({
+        name: entry.name,
+        sizeBytes: stat.size,
+        createdAt: stat.mtime.toISOString(),
+      });
+    } catch {
+      // Ignore vanished files
+    }
+  }
+  result.sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+  return result;
+}
+
+function pruneOldBackups(backupDir: string, maxKeep = MAX_BACKUPS_TO_KEEP): void {
+  const backups = listDatabaseBackups(backupDir);
+  if (backups.length <= maxKeep) return;
+  for (const old of backups.slice(maxKeep)) {
+    const target = resolveBackupFilePath(backupDir, old.name);
+    if (target) {
+      try {
+        fs.unlinkSync(target);
+      } catch {
+        // Ignore cleanup errors
+      }
+    }
+  }
+}
+
+export function createDatabaseBackup(
+  db: Database.Database,
+  backupDir: string,
+  tag: 'auto' | 'manual' = 'manual',
+): DatabaseBackupInfo {
+  const baseDir = path.resolve(backupDir);
+  if (!fs.existsSync(baseDir)) {
+    fs.mkdirSync(baseDir, { recursive: true });
+  }
+  checkpointDatabase(db, 'PASSIVE');
+
+  const now = new Date();
+  const suffix = tag === 'auto' ? 'auto' : 'manual';
+  let filename = `kinohub-backup-${formatBackupTimestamp(now)}-${suffix}.db`;
+  let finalPath = path.resolve(baseDir, filename);
+  if (fs.existsSync(finalPath)) {
+    filename = `kinohub-backup-${formatBackupTimestamp(now)}-${suffix}${crypto.randomBytes(2).toString('hex')}.db`;
+    finalPath = path.resolve(baseDir, filename);
+  }
+
+  const tmpPath = `${finalPath}.tmp-${crypto.randomBytes(3).toString('hex')}`;
+  const escaped = tmpPath.replace(/'/g, "''");
+  try {
+    db.exec(`VACUUM INTO '${escaped}'`);
+    fs.renameSync(tmpPath, finalPath);
+  } catch (err) {
+    try {
+      if (fs.existsSync(tmpPath)) fs.unlinkSync(tmpPath);
+    } catch {
+      // Ignore cleanup error
+    }
+    throw err;
+  }
+
+  pruneOldBackups(baseDir, MAX_BACKUPS_TO_KEEP);
+  const stat = fs.statSync(finalPath);
+  return {
+    name: filename,
+    sizeBytes: stat.size,
+    createdAt: stat.mtime.toISOString(),
+  };
+}
+
+export function deleteDatabaseBackup(backupDir: string, filename: string): boolean {
+  const target = resolveBackupFilePath(backupDir, filename);
+  if (!target || !fs.existsSync(target)) {
+    return false;
+  }
+  fs.unlinkSync(target);
+  return true;
+}
+
+export function startAutoBackupScheduler(
+  db: Database.Database,
+  backupDir: string,
+  intervalHours = 6,
+): () => void {
+  const intervalMs = Math.max(1, intervalHours) * 60 * 60 * 1000;
+
+  const ensureRecentBackup = () => {
+    try {
+      const existing = listDatabaseBackups(backupDir);
+      const latestTs = existing[0] ? Date.parse(existing[0].createdAt) : 0;
+      if (!latestTs || Date.now() - latestTs >= intervalMs) {
+        createDatabaseBackup(db, backupDir, 'auto');
+      }
+    } catch (err) {
+      console.error('[Backup] Auto-backup failed:', err);
+    }
+  };
+
+  const startupTimer = setTimeout(ensureRecentBackup, 5_000);
+  startupTimer.unref();
+
+  const periodicTimer = setInterval(() => {
+    try {
+      createDatabaseBackup(db, backupDir, 'auto');
+    } catch (err) {
+      console.error('[Backup] Scheduled backup failed:', err);
+    }
+  }, intervalMs);
+  periodicTimer.unref();
+
+  return () => {
+    clearTimeout(startupTimer);
+    clearInterval(periodicTimer);
+  };
+}
+
 

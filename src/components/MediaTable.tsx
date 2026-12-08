@@ -438,7 +438,7 @@ export function MediaTable({
                   <Fragment key={item.id}>
                     <tr
                       id={`row-${item.id}`}
-                      className={`group transition-colors ${
+                      className={`kh-fade-up group transition-colors ${
                         isHighlighted
                           ? 'bg-[var(--accent-highlight)]'
                           : 'bg-[var(--bg-row-alt)] hover:bg-[var(--bg-hover)]'
@@ -701,7 +701,7 @@ export function MediaTable({
                 <tr
                   key={item.id}
                   id={`row-${item.id}`}
-                  className={`transition-colors ${
+                  className={`kh-fade-up transition-colors ${
                     isHighlighted
                       ? 'bg-[var(--accent-highlight)]'
                       : 'hover:bg-[var(--bg-hover)]'

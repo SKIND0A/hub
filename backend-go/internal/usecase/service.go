@@ -12,6 +12,7 @@ import (
 	"sort"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/SKIND0A/content_hub/backend-go/internal/domain"
 )
@@ -610,29 +611,144 @@ type CreateMediaInput struct {
 	SagaParts      []domain.MetadataPartSuggestion `json:"sagaParts"`
 }
 
-func (m *MediaUseCase) CreateMedia(ctx context.Context, in CreateMediaInput, actorUserID string) (string, bool, error) {
-	title := strings.TrimSpace(in.Title)
-	if title == "" {
-		return "", false, &AppError{Status: http.StatusBadRequest, Message: "Введите название тайтла"}
+const (
+	maxSagaParts        = 30
+	maxItemsPerCategory = 5000
+	maxTitleRunes       = 200
+	maxCommentRunes     = 500
+	minReleaseYear      = 1880
+	maxReleaseYear      = 2100
+)
+
+func cleanWhitespace(raw string) string {
+	return strings.Join(strings.Fields(strings.TrimSpace(raw)), " ")
+}
+
+func normalizeMediaTitle(raw string) string {
+	s := strings.ToLower(cleanWhitespace(raw))
+	return strings.ReplaceAll(s, "ё", "е")
+}
+
+func isSameTitleAndYear(titleA string, yearA *int, titleB string, yearB *int) bool {
+	if normalizeMediaTitle(titleA) != normalizeMediaTitle(titleB) {
+		return false
 	}
+	if yearA != nil && yearB != nil {
+		return *yearA == *yearB
+	}
+	return true
+}
+
+func (m *MediaUseCase) CreateMedia(ctx context.Context, in CreateMediaInput, actorUserID string) (string, bool, error) {
+	title := cleanWhitespace(in.Title)
+	if title == "" || utf8.RuneCountInString(title) > maxTitleRunes {
+		return "", false, &AppError{Status: http.StatusBadRequest, Message: "Введите корректное название тайтла (от 1 до 200 символов)"}
+	}
+	if in.OriginalTitle != nil && utf8.RuneCountInString(strings.TrimSpace(*in.OriginalTitle)) > maxTitleRunes {
+		return "", false, &AppError{Status: http.StatusBadRequest, Message: "Слишком длинное оригинальное название (макс. 200 символов)"}
+	}
+	if in.ReleaseYear != nil && (*in.ReleaseYear < minReleaseYear || *in.ReleaseYear > maxReleaseYear) {
+		return "", false, &AppError{Status: http.StatusBadRequest, Message: "Год выхода должен быть от 1880 до 2100"}
+	}
+	if in.InitialScore != nil && (*in.InitialScore < 1 || *in.InitialScore > 11) {
+		return "", false, &AppError{Status: http.StatusBadRequest, Message: "Оценка должна быть от 1 до 11"}
+	}
+	if in.InitialComment != nil && utf8.RuneCountInString(strings.TrimSpace(*in.InitialComment)) > maxCommentRunes {
+		return "", false, &AppError{Status: http.StatusBadRequest, Message: "Комментарий не должен превышать 500 символов"}
+	}
+
 	cat := domain.ParseCategory(string(in.Category))
-	genres := strings.Join(domain.ParseGenres(in.Genres), ", ")
+	existingInCategory, err := m.media.FindByCategory(ctx, cat)
+	if err != nil {
+		return "", false, err
+	}
+	if len(existingInCategory) >= maxItemsPerCategory {
+		return "", false, &AppError{Status: http.StatusBadRequest, Message: "Достигнут лимит записей в этой категории"}
+	}
+
+	parsedGenres := domain.ParseGenres(in.Genres)
+	if len(parsedGenres) > 12 {
+		parsedGenres = parsedGenres[:12]
+	}
+	genres := strings.Join(parsedGenres, ", ")
 	theme := in.PosterTheme
 	if theme == "" {
 		theme = "space"
 	}
 
-	if in.AddAsSaga && len(in.SagaParts) > 1 {
+	if in.AddAsSaga {
+		if len(in.SagaParts) < 2 {
+			return "", false, &AppError{Status: http.StatusBadRequest, Message: "В саге должно быть минимум 2 части"}
+		}
+		if len(in.SagaParts) > maxSagaParts {
+			return "", false, &AppError{Status: http.StatusBadRequest, Message: fmt.Sprintf("В одной саге может быть не более %d частей", maxSagaParts)}
+		}
+		if len(existingInCategory)+len(in.SagaParts)+1 > maxItemsPerCategory {
+			return "", false, &AppError{Status: http.StatusBadRequest, Message: "Достигнут лимит записей в этой категории"}
+		}
+
+		sagaTitle := title
+		if in.SagaName != nil && cleanWhitespace(*in.SagaName) != "" {
+			sagaTitle = cleanWhitespace(*in.SagaName)
+		}
+		if utf8.RuneCountInString(sagaTitle) > maxTitleRunes {
+			return "", false, &AppError{Status: http.StatusBadRequest, Message: "Введите корректное название саги (от 1 до 200 символов)"}
+		}
+
+		normSagaTitle := normalizeMediaTitle(sagaTitle)
+		for _, ex := range existingInCategory {
+			if ex.IsGroup && normalizeMediaTitle(ex.Title) == normSagaTitle {
+				return "", false, &AppError{Status: http.StatusConflict, Message: fmt.Sprintf("Сага «%s» уже есть в этой категории", ex.Title)}
+			}
+		}
+
 		sortedParts := append([]domain.MetadataPartSuggestion(nil), in.SagaParts...)
 		sort.SliceStable(sortedParts, func(i, j int) bool {
 			return sortedParts[i].PartOrder < sortedParts[j].PartOrder
 		})
 
-		sagaID := randomID("saga")
-		sagaTitle := title
-		if in.SagaName != nil && strings.TrimSpace(*in.SagaName) != "" {
-			sagaTitle = strings.TrimSpace(*in.SagaName)
+		type seenPart struct {
+			title string
+			year  *int
 		}
+		seenExtIDs := make(map[string]struct{}, len(sortedParts))
+		seenParts := make([]seenPart, 0, len(sortedParts))
+
+		for _, p := range sortedParts {
+			cleanPartTitle := cleanWhitespace(p.Title)
+			if cleanPartTitle == "" || utf8.RuneCountInString(cleanPartTitle) > maxTitleRunes {
+				return "", false, &AppError{Status: http.StatusBadRequest, Message: "У каждой части саги должно быть корректное название (1–200 символов)"}
+			}
+			if p.ReleaseYear != nil && (*p.ReleaseYear < minReleaseYear || *p.ReleaseYear > maxReleaseYear) {
+				return "", false, &AppError{Status: http.StatusBadRequest, Message: fmt.Sprintf("Некорректный год выхода у части «%s»", cleanPartTitle)}
+			}
+			partExtID := strings.TrimSpace(p.ExternalID)
+			if partExtID != "" {
+				if _, dup := seenExtIDs[partExtID]; dup {
+					return "", false, &AppError{Status: http.StatusBadRequest, Message: fmt.Sprintf("В саге обнаружены повторяющиеся части: «%s»", cleanPartTitle)}
+				}
+				seenExtIDs[partExtID] = struct{}{}
+				for _, ex := range existingInCategory {
+					if ex.ExternalID != nil && *ex.ExternalID == partExtID {
+						return "", false, &AppError{Status: http.StatusConflict, Message: fmt.Sprintf("«%s» уже есть в этой категории", ex.Title)}
+					}
+				}
+			}
+			for _, prev := range seenParts {
+				if isSameTitleAndYear(prev.title, prev.year, cleanPartTitle, p.ReleaseYear) {
+					return "", false, &AppError{Status: http.StatusBadRequest, Message: fmt.Sprintf("В саге обнаружены повторяющиеся части: «%s»", cleanPartTitle)}
+				}
+			}
+			seenParts = append(seenParts, seenPart{title: cleanPartTitle, year: p.ReleaseYear})
+
+			for _, ex := range existingInCategory {
+				if !ex.IsGroup && isSameTitleAndYear(ex.Title, ex.ReleaseYear, cleanPartTitle, p.ReleaseYear) {
+					return "", false, &AppError{Status: http.StatusConflict, Message: fmt.Sprintf("«%s» уже есть в этой категории", ex.Title)}
+				}
+			}
+		}
+
+		sagaID := randomID("saga")
 		extID := "saga-" + sagaID
 		first := sortedParts[0]
 		firstURL := domain.SanitizeExternalURL(&first.ExternalURL)
@@ -642,14 +758,14 @@ func (m *MediaUseCase) CreateMedia(ctx context.Context, in CreateMediaInput, act
 
 		var sagaReleaseYear *int
 		for _, p := range sortedParts {
-			if p.ReleaseYear != nil && *p.ReleaseYear > 0 {
+			if p.ReleaseYear != nil && *p.ReleaseYear >= minReleaseYear && *p.ReleaseYear <= maxReleaseYear {
 				if sagaReleaseYear == nil || *p.ReleaseYear < *sagaReleaseYear {
 					v := *p.ReleaseYear
 					sagaReleaseYear = &v
 				}
 			}
 		}
-		if sagaReleaseYear == nil && in.ReleaseYear != nil && *in.ReleaseYear > 0 {
+		if sagaReleaseYear == nil && in.ReleaseYear != nil && *in.ReleaseYear >= minReleaseYear && *in.ReleaseYear <= maxReleaseYear {
 			v := *in.ReleaseYear
 			sagaReleaseYear = &v
 		}
@@ -681,12 +797,16 @@ func (m *MediaUseCase) CreateMedia(ctx context.Context, in CreateMediaInput, act
 			}
 			pGenres := genres
 			if len(p.Genres) > 0 {
-				pGenres = strings.Join(p.Genres, ", ")
+				partGenreSlice := p.Genres
+				if len(partGenreSlice) > 8 {
+					partGenreSlice = partGenreSlice[:8]
+				}
+				pGenres = strings.Join(partGenreSlice, ", ")
 			}
 			_, err := m.media.Create(ctx, domain.MediaItem{
 				ID:            pID,
 				Category:      cat,
-				Title:         strings.TrimSpace(p.Title),
+				Title:         cleanWhitespace(p.Title),
 				OriginalTitle: p.OriginalTitle,
 				ParentID:      &sagaID,
 				PartOrder:     &order,
@@ -717,8 +837,14 @@ func (m *MediaUseCase) CreateMedia(ctx context.Context, in CreateMediaInput, act
 		}
 	}
 
+	for _, ex := range existingInCategory {
+		if !ex.IsGroup && isSameTitleAndYear(ex.Title, ex.ReleaseYear, title, in.ReleaseYear) {
+			return "", false, &AppError{Status: http.StatusConflict, Message: fmt.Sprintf("«%s» уже есть в этой категории", ex.Title)}
+		}
+	}
+
 	id := randomID("med")
-	_, err := m.media.Create(ctx, domain.MediaItem{
+	_, err = m.media.Create(ctx, domain.MediaItem{
 		ID:            id,
 		Category:      cat,
 		Title:         title,
@@ -759,6 +885,9 @@ func (m *MediaUseCase) SetScore(ctx context.Context, mediaID, targetUserID strin
 	}
 	if score != nil && (*score < 1 || *score > 11) {
 		return &AppError{Status: http.StatusBadRequest, Message: "Оценка должна быть от 1 до 11"}
+	}
+	if updateComment && comment != nil && utf8.RuneCountInString(strings.TrimSpace(*comment)) > maxCommentRunes {
+		return &AppError{Status: http.StatusBadRequest, Message: "Комментарий не должен превышать 500 символов"}
 	}
 	return m.media.UpsertStatus(ctx, targetUserID, mediaID, score, comment, updateComment)
 }

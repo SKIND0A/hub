@@ -226,6 +226,12 @@ type MetadataLookupResult struct {
 	SagaParts        []MetadataPartSuggestion `json:"sagaParts"`
 }
 
+type DatabaseBackupInfo struct {
+	Name      string `json:"name"`
+	SizeBytes int64  `json:"sizeBytes"`
+	CreatedAt string `json:"createdAt"`
+}
+
 func RoundOneDecimal(v float64) float64 {
 	return math.Round(v*10) / 10
 }

@@ -3,7 +3,17 @@ import path from 'path';
 import express from 'express';
 import cookieParser from 'cookie-parser';
 import { createServer as createViteServer } from 'vite';
-import { createDatabaseSnapshot, initDatabase } from './server/repository/sqlite/database.js';
+import {
+  checkpointDatabase,
+  createDatabaseBackup,
+  createDatabaseSnapshot,
+  deleteDatabaseBackup,
+  initDatabase,
+  listDatabaseBackups,
+  resolveBackupDir,
+  resolveBackupFilePath,
+  startAutoBackupScheduler,
+} from './server/repository/sqlite/database.js';
 import {
   SqliteMediaRepository,
   SqliteUserRepository,
@@ -24,6 +34,9 @@ async function bootstrap() {
 
   // 1. Infrastructure & Repositories
   const db = initDatabase(process.env.DATABASE_URL);
+  const backupDir = resolveBackupDir(process.env.DATABASE_URL);
+  const stopAutoBackup = startAutoBackupScheduler(db, backupDir, 6);
+
   const userRepo = new SqliteUserRepository(db);
   const mediaRepo = new SqliteMediaRepository(db);
   const metadataCache = new SqliteMetadataCache(db);
@@ -49,7 +62,16 @@ async function bootstrap() {
   app.use(express.json({ limit: '4mb' }));
   app.use(cookieParser());
 
-  app.use('/api', createApiRouter(authUseCase, mediaUseCase, () => createDatabaseSnapshot(db)));
+  app.use(
+    '/api',
+    createApiRouter(authUseCase, mediaUseCase, {
+      createSnapshot: () => createDatabaseSnapshot(db),
+      listBackups: () => listDatabaseBackups(backupDir),
+      createBackup: () => createDatabaseBackup(db, backupDir, 'manual'),
+      resolveBackupPath: (name) => resolveBackupFilePath(backupDir, name),
+      deleteBackup: (name) => deleteDatabaseBackup(backupDir, name),
+    }),
+  );
 
   app.get('/kinohub-source.zip', (_req, res) => {
     const zipPath = path.resolve(process.cwd(), 'public', 'kinohub-source.zip');
@@ -70,9 +92,38 @@ async function bootstrap() {
     });
   }
 
-  app.listen(port, '0.0.0.0', () => {
+  const server = app.listen(port, '0.0.0.0', () => {
     console.log(`Кинохаб server running on http://0.0.0.0:${port}`);
   });
+
+  let shuttingDown = false;
+  const shutdown = (signal: string) => {
+    if (shuttingDown) return;
+    shuttingDown = true;
+    console.log(`Received ${signal}, flushing SQLite WAL and shutting down...`);
+    stopAutoBackup();
+    server.close(() => {
+      checkpointDatabase(db, 'TRUNCATE');
+      try {
+        db.close();
+      } catch {
+        // Ignore close errors
+      }
+      process.exit(0);
+    });
+    setTimeout(() => {
+      checkpointDatabase(db, 'TRUNCATE');
+      try {
+        db.close();
+      } catch {
+        // Ignore close errors
+      }
+      process.exit(0);
+    }, 5_000).unref();
+  };
+
+  process.on('SIGINT', () => shutdown('SIGINT'));
+  process.on('SIGTERM', () => shutdown('SIGTERM'));
 }
 
 bootstrap().catch((err) => {

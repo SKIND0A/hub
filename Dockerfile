@@ -22,7 +22,11 @@ WORKDIR /app
 COPY --from=backend-builder /out/kinohub-server /app/kinohub-server
 COPY --from=frontend-builder /app/dist /app/dist
 
-RUN mkdir -p /app/data
+RUN mkdir -p /app/data /app/data/backups
+ENV PORT=3000 \
+    STATIC_DIR=/app/dist \
+    DATABASE_URL=file:/app/data/sqlite.db
 
 EXPOSE 3000
+VOLUME ["/app/data"]
 CMD ["/app/kinohub-server"]

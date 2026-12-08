@@ -23,6 +23,35 @@ import type {
 } from '../domain/ports.js';
 import { AppError } from './authUseCase.js';
 
+const MAX_SAGA_PARTS = 30;
+const MAX_ITEMS_PER_CATEGORY = 5000;
+const MAX_TITLE_LEN = 200;
+const MIN_RELEASE_YEAR = 1880;
+const MAX_RELEASE_YEAR = 2100;
+
+function normalizeMediaTitle(raw: string): string {
+  return raw
+    .trim()
+    .replace(/\s+/g, ' ')
+    .toLowerCase()
+    .replace(/ё/g, 'е');
+}
+
+function isSameTitleAndYear(
+  titleA: string,
+  yearA: number | null | undefined,
+  titleB: string,
+  yearB: number | null | undefined,
+): boolean {
+  if (normalizeMediaTitle(titleA) !== normalizeMediaTitle(titleB)) {
+    return false;
+  }
+  if (typeof yearA === 'number' && typeof yearB === 'number') {
+    return yearA === yearB;
+  }
+  return true;
+}
+
 export interface CreateMediaCommand {
   category: MediaCategory;
   title: string;
@@ -319,9 +348,23 @@ export class MediaUseCase {
     cmd: CreateMediaCommand,
     actorUserId: string,
   ): { createdId: string; isSaga: boolean } {
-    const title = cmd.title.trim();
-    if (!title) {
-      throw new AppError('Введите название тайтла', 400);
+    const title = cmd.title.trim().replace(/\s+/g, ' ');
+    if (!title || title.length > MAX_TITLE_LEN) {
+      throw new AppError('Введите корректное название тайтла (от 1 до 200 символов)', 400);
+    }
+    if (
+      cmd.releaseYear !== null &&
+      cmd.releaseYear !== undefined &&
+      (!Number.isInteger(cmd.releaseYear) ||
+        cmd.releaseYear < MIN_RELEASE_YEAR ||
+        cmd.releaseYear > MAX_RELEASE_YEAR)
+    ) {
+      throw new AppError('Год выхода должен быть от 1880 до 2100', 400);
+    }
+
+    const existingInCategory = this.mediaRepo.findByCategory(cmd.category);
+    if (existingInCategory.length >= MAX_ITEMS_PER_CATEGORY) {
+      throw new AppError('Достигнут лимит записей в этой категории', 400);
     }
 
     const cleanExternalUrl = sanitizeExternalUrl(cmd.externalUrl);
@@ -330,18 +373,93 @@ export class MediaUseCase {
       .split(',')
       .map((g) => g.trim().toLowerCase())
       .filter(Boolean)
+      .slice(0, 12)
       .join(', ');
     const posterTheme: PosterTheme = cmd.posterTheme ?? 'space';
 
     // Saga creation path
-    if (cmd.addAsSaga && cmd.sagaParts && cmd.sagaParts.length > 1) {
+    if (cmd.addAsSaga) {
+      const rawParts = cmd.sagaParts ?? [];
+      if (rawParts.length < 2) {
+        throw new AppError('В саге должно быть минимум 2 части', 400);
+      }
+      if (rawParts.length > MAX_SAGA_PARTS) {
+        throw new AppError(`В одной саге может быть не более ${MAX_SAGA_PARTS} частей`, 400);
+      }
+      if (existingInCategory.length + rawParts.length + 1 > MAX_ITEMS_PER_CATEGORY) {
+        throw new AppError('Достигнут лимит записей в этой категории', 400);
+      }
+
+      const sagaTitle = (cmd.sagaName || title).trim().replace(/\s+/g, ' ');
+      if (!sagaTitle || sagaTitle.length > MAX_TITLE_LEN) {
+        throw new AppError('Введите корректное название саги (от 1 до 200 символов)', 400);
+      }
+
+      const normSagaTitle = normalizeMediaTitle(sagaTitle);
+      const duplicateSaga = existingInCategory.find(
+        (item) => item.isGroup && normalizeMediaTitle(item.title) === normSagaTitle,
+      );
+      if (duplicateSaga) {
+        throw new AppError(`Сага «${duplicateSaga.title}» уже есть в этой категории`, 409);
+      }
+
+      const sortedParts = [...rawParts].sort((a, b) => a.partOrder - b.partOrder);
+      const seenPartExtIds = new Set<string>();
+      const seenParts: Array<{ title: string; year: number | null }> = [];
+
+      for (const part of sortedParts) {
+        const cleanPartTitle = part.title.trim().replace(/\s+/g, ' ');
+        if (!cleanPartTitle || cleanPartTitle.length > MAX_TITLE_LEN) {
+          throw new AppError('У каждой части саги должно быть корректное название (1–200 символов)', 400);
+        }
+        const partYear = part.releaseYear ?? null;
+        if (
+          partYear !== null &&
+          (!Number.isInteger(partYear) ||
+            partYear < MIN_RELEASE_YEAR ||
+            partYear > MAX_RELEASE_YEAR)
+        ) {
+          throw new AppError(`Некорректный год выхода у части «${cleanPartTitle}»`, 400);
+        }
+
+        const partExtId = part.externalId?.trim() || null;
+        if (partExtId) {
+          if (seenPartExtIds.has(partExtId)) {
+            throw new AppError(`В саге обнаружены повторяющиеся части: «${cleanPartTitle}»`, 400);
+          }
+          seenPartExtIds.add(partExtId);
+
+          const existingByExt = existingInCategory.find(
+            (item) => item.externalId && item.externalId === partExtId,
+          );
+          if (existingByExt) {
+            throw new AppError(`«${existingByExt.title}» уже есть в этой категории`, 409);
+          }
+        }
+
+        const dupWithinSaga = seenParts.find((prev) =>
+          isSameTitleAndYear(prev.title, prev.year, cleanPartTitle, partYear),
+        );
+        if (dupWithinSaga) {
+          throw new AppError(`В саге обнаружены повторяющиеся части: «${cleanPartTitle}»`, 400);
+        }
+        seenParts.push({ title: cleanPartTitle, year: partYear });
+
+        const dupInCatalog = existingInCategory.find(
+          (item) =>
+            !item.isGroup &&
+            isSameTitleAndYear(item.title, item.releaseYear, cleanPartTitle, partYear),
+        );
+        if (dupInCatalog) {
+          throw new AppError(`«${dupInCatalog.title}» уже есть в этой категории`, 409);
+        }
+      }
+
       const sagaId = `saga_${crypto.randomBytes(6).toString('hex')}`;
-      const sagaTitle = (cmd.sagaName || title).trim();
-      const sortedParts = [...cmd.sagaParts].sort((a, b) => a.partOrder - b.partOrder);
       const firstPart = sortedParts[0];
       const partYears = sortedParts
         .map((p) => p.releaseYear)
-        .filter((y): y is number => typeof y === 'number' && y >= 1880 && y <= 2100);
+        .filter((y): y is number => typeof y === 'number' && y >= MIN_RELEASE_YEAR && y <= MAX_RELEASE_YEAR);
       const sagaReleaseYear =
         partYears.length > 0 ? Math.min(...partYears) : (cmd.releaseYear ?? null);
 
@@ -367,12 +485,12 @@ export class MediaUseCase {
         const part = sortedParts[i];
         const partId = `med_${crypto.randomBytes(6).toString('hex')}`;
         const partGenres =
-          part.genres && part.genres.length > 0 ? part.genres.join(', ') : cleanGenres;
+          part.genres && part.genres.length > 0 ? part.genres.slice(0, 8).join(', ') : cleanGenres;
 
         this.mediaRepo.create({
           id: partId,
           category: cmd.category,
-          title: part.title.trim(),
+          title: part.title.trim().replace(/\s+/g, ' '),
           originalTitle: part.originalTitle?.trim() || null,
           isGroup: false,
           parentId: sagaId,
@@ -412,9 +530,10 @@ export class MediaUseCase {
     }
 
     // Duplicate check by externalId for single item
-    if (cmd.externalId && cmd.externalId.trim()) {
+    const cleanExternalId = cmd.externalId?.trim() || null;
+    if (cleanExternalId) {
       const existing = this.mediaRepo.findByExternalId(
-        cmd.externalId.trim(),
+        cleanExternalId,
         cmd.category,
       );
       if (existing) {
@@ -423,6 +542,19 @@ export class MediaUseCase {
           409,
         );
       }
+    }
+
+    // Duplicate check by normalized title + releaseYear in the same category
+    const duplicateByTitle = existingInCategory.find(
+      (item) =>
+        !item.isGroup &&
+        isSameTitleAndYear(item.title, item.releaseYear, title, cmd.releaseYear ?? null),
+    );
+    if (duplicateByTitle) {
+      throw new AppError(
+        `«${duplicateByTitle.title}» уже есть в этой категории`,
+        409,
+      );
     }
 
     const mediaId = `med_${crypto.randomBytes(6).toString('hex')}`;
@@ -434,7 +566,7 @@ export class MediaUseCase {
       isGroup: false,
       parentId: null,
       partOrder: null,
-      externalId: cmd.externalId?.trim() || null,
+      externalId: cleanExternalId,
       externalUrl: cleanExternalUrl,
       posterUrl: cleanPosterUrl,
       posterTheme,

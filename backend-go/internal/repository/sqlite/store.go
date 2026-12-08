@@ -5,9 +5,14 @@ import (
 	"crypto/rand"
 	"database/sql"
 	"encoding/hex"
+	"fmt"
+	"log"
 	"os"
 	"path/filepath"
+	"regexp"
+	"sort"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/SKIND0A/content_hub/backend-go/internal/domain"
@@ -19,8 +24,15 @@ func timeNowMs() int64 {
 	return time.Now().UnixMilli()
 }
 
+var backupFileRe = regexp.MustCompile(`^kinohub-backup-\d{8}-\d{6}(?:-[a-z0-9]+)?\.db$`)
+
+const maxBackupsToKeep = 20
+
 type Store struct {
-	db *sql.DB
+	db        *sql.DB
+	dbPath    string
+	backupDir string
+	backupMu  sync.Mutex
 }
 
 func Open(databaseURL string, defaultSeedPassword string) (*Store, error) {
@@ -29,16 +41,56 @@ func Open(databaseURL string, defaultSeedPassword string) (*Store, error) {
 		path = "./data/sqlite.db"
 	}
 	path = strings.TrimPrefix(path, "file:")
-	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+	absPath, err := filepath.Abs(path)
+	if err != nil {
+		absPath = path
+	}
+	if err := os.MkdirAll(filepath.Dir(absPath), 0o755); err != nil {
 		return nil, err
 	}
 
-	db, err := sql.Open("sqlite", path+"?_pragma=foreign_keys(1)&_pragma=journal_mode(WAL)")
+	backupDir := strings.TrimSpace(os.Getenv("BACKUP_DIR"))
+	if backupDir == "" {
+		backupDir = filepath.Join(filepath.Dir(absPath), "backups")
+	} else if absBackup, err := filepath.Abs(backupDir); err == nil {
+		backupDir = absBackup
+	}
+
+	dsn := absPath + "?_pragma=foreign_keys(1)&_pragma=busy_timeout(10000)&_pragma=journal_mode(WAL)&_pragma=synchronous(FULL)&_pragma=wal_autocheckpoint(100)"
+	db, err := sql.Open("sqlite", dsn)
 	if err != nil {
 		return nil, err
 	}
 
-	store := &Store{db: db}
+	// Single serialized SQLite connection prevents SQLITE_BUSY write lock failures under concurrent requests
+	db.SetMaxOpenConns(1)
+	db.SetMaxIdleConns(1)
+	db.SetConnMaxLifetime(0)
+
+	if err := db.Ping(); err != nil {
+		_ = db.Close()
+		return nil, err
+	}
+
+	pragmas := []string{
+		`PRAGMA foreign_keys = ON`,
+		`PRAGMA busy_timeout = 10000`,
+		`PRAGMA journal_mode = WAL`,
+		`PRAGMA synchronous = FULL`,
+		`PRAGMA wal_autocheckpoint = 100`,
+	}
+	for _, p := range pragmas {
+		if _, err := db.Exec(p); err != nil {
+			_ = db.Close()
+			return nil, err
+		}
+	}
+
+	store := &Store{
+		db:        db,
+		dbPath:    absPath,
+		backupDir: backupDir,
+	}
 	if err := store.migrate(); err != nil {
 		_ = db.Close()
 		return nil, err
@@ -47,14 +99,28 @@ func Open(databaseURL string, defaultSeedPassword string) (*Store, error) {
 		_ = db.Close()
 		return nil, err
 	}
+	store.Checkpoint(context.Background(), true)
 	return store, nil
 }
 
+func (s *Store) Checkpoint(ctx context.Context, truncate bool) {
+	if s.db == nil {
+		return
+	}
+	mode := "PASSIVE"
+	if truncate {
+		mode = "TRUNCATE"
+	}
+	_, _ = s.db.ExecContext(ctx, "PRAGMA wal_checkpoint("+mode+")")
+}
+
 func (s *Store) Close() error {
+	s.Checkpoint(context.Background(), true)
 	return s.db.Close()
 }
 
 func (s *Store) CreateSnapshot(ctx context.Context) (string, error) {
+	s.Checkpoint(ctx, false)
 	buf := make([]byte, 4)
 	_, _ = rand.Read(buf)
 	tempPath := filepath.Join(os.TempDir(), "kinohub-sqlite-"+hex.EncodeToString(buf)+".db")
@@ -66,8 +132,184 @@ func (s *Store) CreateSnapshot(ctx context.Context) (string, error) {
 	return tempPath, nil
 }
 
+func (s *Store) ResolveBackupPath(name string) (string, bool) {
+	if !backupFileRe.MatchString(name) {
+		return "", false
+	}
+	baseAbs, err := filepath.Abs(s.backupDir)
+	if err != nil {
+		return "", false
+	}
+	resolved := filepath.Join(baseAbs, name)
+	if !strings.HasPrefix(resolved, baseAbs+string(os.PathSeparator)) {
+		return "", false
+	}
+	return resolved, true
+}
+
+func (s *Store) ListBackups() ([]domain.DatabaseBackupInfo, error) {
+	baseAbs, err := filepath.Abs(s.backupDir)
+	if err != nil {
+		return nil, err
+	}
+	entries, err := os.ReadDir(baseAbs)
+	if err != nil {
+		if os.IsNotExist(err) {
+			return []domain.DatabaseBackupInfo{}, nil
+		}
+		return nil, err
+	}
+	out := make([]domain.DatabaseBackupInfo, 0, len(entries))
+	for _, entry := range entries {
+		if entry.IsDir() || !backupFileRe.MatchString(entry.Name()) {
+			continue
+		}
+		info, err := entry.Info()
+		if err != nil {
+			continue
+		}
+		out = append(out, domain.DatabaseBackupInfo{
+			Name:      entry.Name(),
+			SizeBytes: info.Size(),
+			CreatedAt: info.ModTime().UTC().Format(time.RFC3339),
+		})
+	}
+	sort.Slice(out, func(i, j int) bool {
+		return out[i].CreatedAt > out[j].CreatedAt
+	})
+	return out, nil
+}
+
+func (s *Store) pruneOldBackups(maxKeep int) {
+	backups, err := s.ListBackups()
+	if err != nil || len(backups) <= maxKeep {
+		return
+	}
+	for _, old := range backups[maxKeep:] {
+		if target, ok := s.ResolveBackupPath(old.Name); ok {
+			_ = os.Remove(target)
+		}
+	}
+}
+
+func (s *Store) CreateBackup(ctx context.Context, tag string) (*domain.DatabaseBackupInfo, error) {
+	s.backupMu.Lock()
+	defer s.backupMu.Unlock()
+
+	baseAbs, err := filepath.Abs(s.backupDir)
+	if err != nil {
+		return nil, err
+	}
+	if err := os.MkdirAll(baseAbs, 0o755); err != nil {
+		return nil, err
+	}
+
+	s.Checkpoint(ctx, false)
+
+	suffix := "manual"
+	if tag == "auto" {
+		suffix = "auto"
+	}
+	stamp := time.Now().Format("20060102-150405")
+	filename := fmt.Sprintf("kinohub-backup-%s-%s.db", stamp, suffix)
+	finalPath := filepath.Join(baseAbs, filename)
+	if _, err := os.Stat(finalPath); err == nil {
+		buf := make([]byte, 2)
+		_, _ = rand.Read(buf)
+		filename = fmt.Sprintf("kinohub-backup-%s-%s%s.db", stamp, suffix, hex.EncodeToString(buf))
+		finalPath = filepath.Join(baseAbs, filename)
+	}
+
+	tmpBuf := make([]byte, 3)
+	_, _ = rand.Read(tmpBuf)
+	tmpPath := finalPath + ".tmp-" + hex.EncodeToString(tmpBuf)
+	escaped := strings.ReplaceAll(tmpPath, "'", "''")
+	if _, err := s.db.ExecContext(ctx, "VACUUM INTO '"+escaped+"'"); err != nil {
+		_ = os.Remove(tmpPath)
+		return nil, err
+	}
+	if err := os.Rename(tmpPath, finalPath); err != nil {
+		_ = os.Remove(tmpPath)
+		return nil, err
+	}
+
+	s.pruneOldBackups(maxBackupsToKeep)
+	info, err := os.Stat(finalPath)
+	if err != nil {
+		return nil, err
+	}
+	return &domain.DatabaseBackupInfo{
+		Name:      filename,
+		SizeBytes: info.Size(),
+		CreatedAt: info.ModTime().UTC().Format(time.RFC3339),
+	}, nil
+}
+
+func (s *Store) DeleteBackup(name string) (bool, error) {
+	target, ok := s.ResolveBackupPath(name)
+	if !ok {
+		return false, nil
+	}
+	if err := os.Remove(target); err != nil {
+		if os.IsNotExist(err) {
+			return false, nil
+		}
+		return false, err
+	}
+	return true, nil
+}
+
+func (s *Store) StartAutoBackup(ctx context.Context, interval time.Duration) {
+	if interval < time.Minute {
+		interval = 6 * time.Hour
+	}
+	go func() {
+		select {
+		case <-time.After(5 * time.Second):
+			backups, err := s.ListBackups()
+			needInitial := err == nil && len(backups) == 0
+			if err == nil && len(backups) > 0 {
+				if latest, parseErr := time.Parse(time.RFC3339, backups[0].CreatedAt); parseErr == nil {
+					if time.Since(latest) >= interval {
+						needInitial = true
+					}
+				}
+			}
+			if needInitial {
+				if created, bErr := s.CreateBackup(ctx, "auto"); bErr != nil {
+					log.Printf("[Backup] initial auto-backup failed: %v", bErr)
+				} else {
+					log.Printf("[Backup] created auto-backup %s (%d bytes)", created.Name, created.SizeBytes)
+				}
+			}
+		case <-ctx.Done():
+			return
+		}
+
+		ticker := time.NewTicker(interval)
+		defer ticker.Stop()
+		for {
+			select {
+			case <-ticker.C:
+				if created, err := s.CreateBackup(ctx, "auto"); err != nil {
+					log.Printf("[Backup] scheduled auto-backup failed: %v", err)
+				} else {
+					log.Printf("[Backup] created scheduled backup %s (%d bytes)", created.Name, created.SizeBytes)
+				}
+			case <-ctx.Done():
+				return
+			}
+		}
+	}()
+}
+
 func (s *Store) migrate() error {
 	schema := `
+	CREATE TABLE IF NOT EXISTS app_meta (
+		key TEXT PRIMARY KEY,
+		value TEXT NOT NULL
+	);
+
 	CREATE TABLE IF NOT EXISTS users (
 		id TEXT PRIMARY KEY,
 		username TEXT NOT NULL UNIQUE,
@@ -308,6 +550,7 @@ func (s *Store) Create(ctx context.Context, u domain.User) (*domain.User, error)
 	if err != nil {
 		return nil, err
 	}
+	s.Checkpoint(ctx, false)
 	return s.FindByID(ctx, u.ID)
 }
 
@@ -341,6 +584,7 @@ func (s *Store) UpdateProfile(ctx context.Context, id string, patch domain.UserP
 		if _, err := s.db.ExecContext(ctx, query, args...); err != nil {
 			return nil, err
 		}
+		s.Checkpoint(ctx, false)
 	}
 	return s.FindByID(ctx, id)
 }
@@ -367,6 +611,9 @@ func (s *Store) UpdatePassword(ctx context.Context, id, passwordHash string) (bo
 		return false, err
 	}
 	n, _ := res.RowsAffected()
+	if n > 0 {
+		s.Checkpoint(ctx, false)
+	}
 	return n > 0, nil
 }
 
@@ -376,17 +623,21 @@ func (s *Store) DeleteByID(ctx context.Context, id string) (bool, error) {
 		return false, err
 	}
 	n, _ := res.RowsAffected()
+	if n > 0 {
+		s.Checkpoint(ctx, false)
+	}
 	return n > 0, nil
 }
 
 // --- MediaRepository wrapper ---
 
 type MediaStore struct {
-	db *sql.DB
+	store *Store
+	db    *sql.DB
 }
 
 func (s *Store) Media() *MediaStore {
-	return &MediaStore{db: s.db}
+	return &MediaStore{store: s, db: s.db}
 }
 
 func scanMediaRow(scanner interface{ Scan(...any) error }) (domain.MediaItem, error) {
@@ -508,6 +759,7 @@ func (m *MediaStore) Create(ctx context.Context, item domain.MediaItem) (*domain
 	if err != nil {
 		return nil, err
 	}
+	m.store.Checkpoint(ctx, false)
 	return m.FindByID(ctx, item.ID)
 }
 
@@ -517,6 +769,9 @@ func (m *MediaStore) DeleteByID(ctx context.Context, id string) (bool, error) {
 		return false, err
 	}
 	n, _ := res.RowsAffected()
+	if n > 0 {
+		m.store.Checkpoint(ctx, false)
+	}
 	return n > 0, nil
 }
 
@@ -567,6 +822,9 @@ func (m *MediaStore) UpsertStatus(ctx context.Context, userID, mediaItemID strin
 				watched = excluded.watched,
 				updated_at = datetime('now')
 		`, id, userID, mediaItemID, score, watched)
+		if err == nil {
+			m.store.Checkpoint(ctx, false)
+		}
 		return err
 	}
 
@@ -583,5 +841,8 @@ func (m *MediaStore) UpsertStatus(ctx context.Context, userID, mediaItemID strin
 			comment = excluded.comment,
 			updated_at = datetime('now')
 	`, id, userID, mediaItemID, score, watched, cleanComment)
+	if err == nil {
+		m.store.Checkpoint(ctx, false)
+	}
 	return err
 }

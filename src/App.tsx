@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   BookOpen,
   ChevronsUpDown,
@@ -43,7 +43,11 @@ import { ProfileModal } from './components/ProfileModal';
 import { SettingsModal } from './components/SettingsModal';
 import { UserSignatureIcon } from './components/UserBadge';
 import { PosterArtwork } from './components/PosterArtwork';
+import { InfiniteScrollFooter } from './components/InfiniteScrollFooter';
 import { getEffectiveReleaseYear } from './utils/mediaHelpers';
+
+const INITIAL_VISIBLE_ITEMS = 20;
+const LOAD_MORE_STEP = 30;
 
 const CATEGORY_ICONS: Record<MediaCategory, typeof Film> = {
   MOVIE: Film,
@@ -190,8 +194,12 @@ export default function App() {
   const [selectedGenres, setSelectedGenres] = useState<string[]>([]);
   const [onlyUnwatched, setOnlyUnwatched] = useState(false);
   const [sortMode, setSortMode] = useState<SortMode>('default');
+  const [visibleCount, setVisibleCount] = useState(INITIAL_VISIBLE_ITEMS);
+  const [loadingMore, setLoadingMore] = useState(false);
+  const loadMoreTimerRef = useRef<number | null>(null);
   const [expandedSagas, setExpandedSagas] = useState<Record<string, boolean>>({});
   const [highlightedItemId, setHighlightedItemId] = useState<string | null>(null);
+  const [pendingScrollId, setPendingScrollId] = useState<string | null>(null);
 
   // Roulette state
   const [rouletteIndex, setRouletteIndex] = useState(0);
@@ -263,21 +271,17 @@ export default function App() {
     }
   }, [currentUser, viewMode, activeCategory, loadCategory, loadHub]);
 
-  // Clear filters when switching category
+  // Clear filters & reset page when switching category
   const handleSwitchCategory = (cat: MediaCategory, highlightId?: string) => {
     setActiveCategory(cat);
     setViewMode('table');
     setSearchQuery('');
     setSelectedGenres([]);
     setOnlyUnwatched(false);
+    setVisibleCount(INITIAL_VISIBLE_ITEMS);
     setRouletteIndex(0);
     if (highlightId) {
-      setHighlightedItemId(highlightId);
-      window.setTimeout(() => {
-        const el = document.getElementById(`row-${highlightId}`);
-        el?.scrollIntoView({ behavior: 'smooth', block: 'center' });
-      }, 280);
-      window.setTimeout(() => setHighlightedItemId(null), 3200);
+      setPendingScrollId(highlightId);
     }
   };
 
@@ -324,12 +328,7 @@ export default function App() {
     if (currentRoulettePick.parentId) {
       setExpandedSagas((prev) => ({ ...prev, [currentRoulettePick.parentId!]: true }));
     }
-    setHighlightedItemId(currentRoulettePick.id);
-    window.setTimeout(() => {
-      const el = document.getElementById(`row-${currentRoulettePick.id}`);
-      el?.scrollIntoView({ behavior: 'smooth', block: 'center' });
-    }, 60);
-    window.setTimeout(() => setHighlightedItemId(null), 3200);
+    setPendingScrollId(currentRoulettePick.id);
   };
 
   // Filtered and sorted rows
@@ -409,6 +408,74 @@ export default function App() {
     }
     return result;
   }, [items, searchQuery, selectedGenres, onlyUnwatched, sortMode, currentUser]);
+
+  // Reset visible slice to initial 20 when filters, sort, or category change
+  useEffect(() => {
+    if (loadMoreTimerRef.current !== null) {
+      window.clearTimeout(loadMoreTimerRef.current);
+      loadMoreTimerRef.current = null;
+    }
+    setLoadingMore(false);
+    setVisibleCount(INITIAL_VISIBLE_ITEMS);
+  }, [activeCategory, searchQuery, selectedGenres, onlyUnwatched, sortMode]);
+
+  useEffect(() => {
+    return () => {
+      if (loadMoreTimerRef.current !== null) {
+        window.clearTimeout(loadMoreTimerRef.current);
+      }
+    };
+  }, []);
+
+  const visibleItems = useMemo(() => {
+    return filteredItems.slice(0, visibleCount);
+  }, [filteredItems, visibleCount]);
+
+  const handleLoadMore = useCallback(() => {
+    if (loadingMore || visibleCount >= filteredItems.length) return;
+    setLoadingMore(true);
+    loadMoreTimerRef.current = window.setTimeout(() => {
+      setVisibleCount((prev) => Math.min(filteredItems.length, prev + LOAD_MORE_STEP));
+      setLoadingMore(false);
+      loadMoreTimerRef.current = null;
+    }, 220);
+  }, [loadingMore, visibleCount, filteredItems.length]);
+
+  const handleScrollToCatalogTop = useCallback(() => {
+    const anchor = document.getElementById('catalog-top');
+    if (anchor) {
+      anchor.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    } else {
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+    }
+  }, []);
+
+  // Resolve pending highlight/scroll by automatically expanding visible slice if needed
+  useEffect(() => {
+    if (!pendingScrollId || viewMode !== 'table' || loadingCategory) return;
+    const targetIdx = filteredItems.findIndex(
+      (item) => item.id === pendingScrollId || item.parts.some((p) => p.id === pendingScrollId),
+    );
+    if (targetIdx === -1) return;
+
+    const targetItem = filteredItems[targetIdx];
+    if (targetItem.isGroup && targetItem.id !== pendingScrollId) {
+      setExpandedSagas((prev) => ({ ...prev, [targetItem.id]: true }));
+    }
+
+    if (targetIdx + 1 > visibleCount) {
+      setVisibleCount(Math.min(filteredItems.length, targetIdx + 10));
+    }
+
+    const targetId = pendingScrollId;
+    setPendingScrollId(null);
+    setHighlightedItemId(targetId);
+    window.setTimeout(() => {
+      const el = document.getElementById(`row-${targetId}`);
+      el?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    }, 140);
+    window.setTimeout(() => setHighlightedItemId(null), 3200);
+  }, [pendingScrollId, filteredItems, visibleCount, viewMode, loadingCategory]);
 
   // Optimistic rating & comment update
   const handleRate = async (
@@ -945,59 +1012,70 @@ export default function App() {
           </section>
 
           {/* Main Catalog Content (Table / Poster Gallery / Compact List) */}
-          {loadingCategory && items.length === 0 ? (
-            <div className="glass-surface space-y-3 p-6">
-              {[1, 2, 3, 4, 5].map((n) => (
-                <div
-                  key={n}
-                  className="h-14 animate-pulse rounded-xl bg-[var(--bg-subtle)]"
-                />
-              ))}
-            </div>
-          ) : settings.layout === 'grid' ? (
-            <MediaPosterGrid
-              items={filteredItems}
-              users={users}
-              currentUser={currentUser}
-              editAllMode={false}
-              density={settings.density}
-              expandedSagas={expandedSagas}
-              highlightedItemId={highlightedItemId}
-              activeGenres={selectedGenres}
-              onToggleSaga={(sagaId) =>
-                setExpandedSagas((prev) => ({ ...prev, [sagaId]: !prev[sagaId] }))
-              }
-              onToggleGenre={handleToggleGenre}
-              onRate={(itemId, userId, score, comment) =>
-                void handleRate(itemId, userId, score, comment)
-              }
-              onDelete={(itemId) => void handleDelete(itemId)}
-              onOpenAddModal={() => setAddModalOpen(true)}
+          <div id="catalog-top" className="scroll-mt-20 space-y-3">
+            {loadingCategory && items.length === 0 ? (
+              <div className="glass-surface space-y-3 p-6">
+                {[1, 2, 3, 4, 5].map((n) => (
+                  <div
+                    key={n}
+                    className="h-14 animate-pulse rounded-xl bg-[var(--bg-subtle)]"
+                  />
+                ))}
+              </div>
+            ) : settings.layout === 'grid' ? (
+              <MediaPosterGrid
+                items={visibleItems}
+                users={users}
+                currentUser={currentUser}
+                editAllMode={false}
+                density={settings.density}
+                expandedSagas={expandedSagas}
+                highlightedItemId={highlightedItemId}
+                activeGenres={selectedGenres}
+                onToggleSaga={(sagaId) =>
+                  setExpandedSagas((prev) => ({ ...prev, [sagaId]: !prev[sagaId] }))
+                }
+                onToggleGenre={handleToggleGenre}
+                onRate={(itemId, userId, score, comment) =>
+                  void handleRate(itemId, userId, score, comment)
+                }
+                onDelete={(itemId) => void handleDelete(itemId)}
+                onOpenAddModal={() => setAddModalOpen(true)}
+              />
+            ) : (
+              <MediaTable
+                items={visibleItems}
+                users={users}
+                currentUser={currentUser}
+                editAllMode={false}
+                compactLayout={settings.layout === 'compact'}
+                density={settings.density}
+                expandedSagas={expandedSagas}
+                highlightedItemId={highlightedItemId}
+                sortMode={sortMode}
+                activeGenres={selectedGenres}
+                onToggleSaga={(sagaId) =>
+                  setExpandedSagas((prev) => ({ ...prev, [sagaId]: !prev[sagaId] }))
+                }
+                onToggleGenre={handleToggleGenre}
+                onSortChange={setSortMode}
+                onRate={(itemId, userId, score, comment) =>
+                  void handleRate(itemId, userId, score, comment)
+                }
+                onDelete={(itemId) => void handleDelete(itemId)}
+                onOpenAddModal={() => setAddModalOpen(true)}
+              />
+            )}
+
+            <InfiniteScrollFooter
+              visibleCount={visibleCount}
+              totalItems={filteredItems.length}
+              stepSize={LOAD_MORE_STEP}
+              isLoadingMore={loadingMore}
+              onLoadMore={handleLoadMore}
+              onScrollTop={handleScrollToCatalogTop}
             />
-          ) : (
-            <MediaTable
-              items={filteredItems}
-              users={users}
-              currentUser={currentUser}
-              editAllMode={false}
-              compactLayout={settings.layout === 'compact'}
-              density={settings.density}
-              expandedSagas={expandedSagas}
-              highlightedItemId={highlightedItemId}
-              sortMode={sortMode}
-              activeGenres={selectedGenres}
-              onToggleSaga={(sagaId) =>
-                setExpandedSagas((prev) => ({ ...prev, [sagaId]: !prev[sagaId] }))
-              }
-              onToggleGenre={handleToggleGenre}
-              onSortChange={setSortMode}
-              onRate={(itemId, userId, score, comment) =>
-                void handleRate(itemId, userId, score, comment)
-              }
-              onDelete={(itemId) => void handleDelete(itemId)}
-              onOpenAddModal={() => setAddModalOpen(true)}
-            />
-          )}
+          </div>
         </div>
       )}
     </main>
