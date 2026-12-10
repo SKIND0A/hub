@@ -1,6 +1,7 @@
 import { Fragment, useEffect, useState } from 'react';
 import {
   ArrowUpDown,
+  Check,
   ChevronDown,
   ChevronRight,
   ExternalLink,
@@ -9,11 +10,11 @@ import {
   MessageSquareText,
   Play,
   Trash2,
-  Check,
   X,
 } from 'lucide-react';
 import type { MediaItemWithDetails, PublicUser } from '../types/media';
 import type { DensityMode } from '../types/appearance';
+import type { PreviewAnchor } from '../hooks/useDesktopHoverPreview';
 import { PosterArtwork } from './PosterArtwork';
 import { UserSignatureIcon } from './UserBadge';
 import { ScorePopover, type AnchorRect } from './ScorePopover';
@@ -57,6 +58,26 @@ interface MediaTableProps {
   ) => void;
   onDelete: (mediaItemId: string) => void;
   onOpenAddModal: () => void;
+  onPreviewEnter?: (itemId: string, anchor: PreviewAnchor) => void;
+  onPreviewMove?: (clientX: number) => void;
+  onPreviewLeave?: () => void;
+  onPreviewHide?: () => void;
+}
+
+function useIsMobileViewport(): boolean {
+  const [isMobile, setIsMobile] = useState(() =>
+    typeof window !== 'undefined' ? window.innerWidth < 768 : false,
+  );
+
+  useEffect(() => {
+    const mq = window.matchMedia('(max-width: 767px)');
+    const update = () => setIsMobile(mq.matches);
+    update();
+    mq.addEventListener('change', update);
+    return () => mq.removeEventListener('change', update);
+  }, []);
+
+  return isMobile;
 }
 
 export function MediaTable({
@@ -76,7 +97,12 @@ export function MediaTable({
   onRate,
   onDelete,
   onOpenAddModal,
+  onPreviewEnter,
+  onPreviewMove,
+  onPreviewLeave,
+  onPreviewHide,
 }: MediaTableProps) {
+  const isMobile = useIsMobileViewport();
   const [openCell, setOpenCell] = useState<{
     itemId: string;
     userId: string;
@@ -88,6 +114,7 @@ export function MediaTable({
     entries: CommentTooltipEntry[];
   } | null>(null);
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
+  const [expandedComments, setExpandedComments] = useState<Record<string, boolean>>({});
 
   useEffect(() => {
     if (!hoveredComment) return;
@@ -115,6 +142,31 @@ export function MediaTable({
     else onSortChange('title_asc');
   };
 
+  const openScoreDialog = (
+    e: React.MouseEvent<HTMLButtonElement>,
+    itemId: string,
+    userId: string,
+  ) => {
+    const isSame = openCell?.itemId === itemId && openCell?.userId === userId;
+    setHoveredComment(null);
+    onPreviewHide?.();
+    if (isSame) {
+      setOpenCell(null);
+      return;
+    }
+    const rect = e.currentTarget.getBoundingClientRect();
+    setOpenCell({
+      itemId,
+      userId,
+      anchorRect: {
+        left: rect.left,
+        top: rect.top,
+        width: rect.width,
+        height: rect.height,
+      },
+    });
+  };
+
   const renderAverageBadge = (avg: number | null, hasEleven: boolean) => {
     if (avg === null) {
       return <span className="font-mono-num text-sm text-[var(--text-faint)]">—</span>;
@@ -122,7 +174,7 @@ export function MediaTable({
     const isGold = hasEleven && avg >= 9.8;
     return (
       <span
-        className={`inline-flex min-w-[56px] items-center justify-center gap-1 rounded-lg px-2.5 py-1 font-mono-num text-xs font-bold ${
+        className={`inline-flex min-w-[52px] items-center justify-center gap-1 rounded-lg px-2 py-1 font-mono-num text-xs font-bold ${
           isGold
             ? 'masterpiece-glow'
             : avg >= 8.5
@@ -166,22 +218,7 @@ export function MediaTable({
           onMouseLeave={() => setHoveredComment(null)}
           onClick={(e) => {
             if (!canEdit) return;
-            setHoveredComment(null);
-            if (isOpen) {
-              setOpenCell(null);
-              return;
-            }
-            const rect = e.currentTarget.getBoundingClientRect();
-            setOpenCell({
-              itemId: item.id,
-              userId: user.id,
-              anchorRect: {
-                left: rect.left,
-                top: rect.top,
-                width: rect.width,
-                height: rect.height,
-              },
-            });
+            openScoreDialog(e, item.id, user.id);
           }}
           aria-disabled={!canEdit}
           title={
@@ -324,6 +361,474 @@ export function MediaTable({
 
   const showWatchColumn = items.some((i) => WATCHABLE_CATEGORIES.has(i.category));
 
+  // Mobile Phone Layout (< 768px): clean vertical card list with zero horizontal overflow
+  if (isMobile) {
+    const renderMobileDeleteButton = (itemId: string, label: string) => {
+      const isConfirming = confirmDeleteId === itemId;
+      if (isConfirming) {
+        return (
+          <div className="inline-flex items-center gap-1">
+            <button
+              type="button"
+              onClick={() => {
+                onDelete(itemId);
+                setConfirmDeleteId(null);
+              }}
+              aria-label="Подтвердить удаление"
+              className="flex h-9 w-9 items-center justify-center rounded-lg border border-[var(--danger-border)] bg-[var(--danger-bg)] text-[var(--danger-text)]"
+            >
+              <Check className="h-4 w-4" />
+            </button>
+            <button
+              type="button"
+              onClick={() => setConfirmDeleteId(null)}
+              aria-label="Отменить удаление"
+              className="kh-btn-secondary flex h-9 w-9 items-center justify-center"
+            >
+              <X className="h-4 w-4" />
+            </button>
+          </div>
+        );
+      }
+      return (
+        <button
+          type="button"
+          onClick={() => setConfirmDeleteId(itemId)}
+          aria-label={label}
+          className="flex h-9 w-9 items-center justify-center rounded-lg text-[var(--text-faint)] transition active:bg-[var(--danger-bg)] active:text-[var(--danger-icon)]"
+        >
+          <Trash2 className="h-4 w-4" />
+        </button>
+      );
+    };
+
+    const renderMobileRatingButton = (item: MediaItemWithDetails, user: PublicUser) => {
+      const status = item.statuses[user.id];
+      const score = status?.score ?? null;
+      const comment = status?.comment?.trim() || null;
+      const canEdit = editAllMode || user.id === currentUser.id;
+      const isOpen = openCell?.itemId === item.id && openCell?.userId === user.id;
+
+      return (
+        <div key={user.id} className="relative">
+          <button
+            type="button"
+            aria-disabled={!canEdit}
+            onClick={(e) => {
+              if (!canEdit) return;
+              openScoreDialog(e, item.id, user.id);
+            }}
+            className={`flex min-h-[42px] w-full items-center justify-between gap-2 rounded-xl px-2.5 py-1.5 text-left transition ${
+              score === 11
+                ? 'masterpiece-glow'
+                : score !== null
+                  ? 'border border-[var(--border-subtle)] bg-[var(--bg-score)] text-[var(--text-primary)]'
+                  : comment
+                    ? 'border border-[var(--accent-border)] bg-[var(--accent-soft)] text-[var(--accent-text)]'
+                    : 'border border-[var(--border-divider)] bg-[var(--bg-subtle)] text-[var(--text-faint)]'
+            } ${canEdit ? 'active:scale-[0.98]' : 'opacity-90'}`}
+          >
+            <span className="flex min-w-0 items-center gap-1.5">
+              <UserSignatureIcon
+                iconType={user.iconType}
+                accentColor={user.accentColor}
+                avatarUrl={user.avatarUrl}
+                displayName={user.displayName}
+                size={16}
+              />
+              <span
+                style={user.nameColor ? { color: user.nameColor } : undefined}
+                className="truncate text-xs font-semibold text-[var(--text-secondary)]"
+              >
+                {user.displayName}
+              </span>
+            </span>
+            <span className="inline-flex shrink-0 items-center gap-1 font-mono-num text-xs font-bold">
+              {score !== null ? score : '—'}
+              {score === 11 && <Flame className="h-3.5 w-3.5" />}
+              {comment && <MessageSquareText className="h-3 w-3 text-[var(--accent-text)]" />}
+            </span>
+          </button>
+
+          {isOpen && openCell && (
+            <ScorePopover
+              currentScore={score}
+              currentComment={comment}
+              userName={user.displayName}
+              userNameColor={user.nameColor}
+              anchorRect={openCell.anchorRect}
+              onSave={(nextScore, nextComment, closeAfter = true) => {
+                onRate(item.id, user.id, nextScore, nextComment);
+                if (closeAfter) {
+                  setOpenCell(null);
+                }
+              }}
+              onClose={() => setOpenCell(null)}
+            />
+          )}
+        </div>
+      );
+    };
+
+    return (
+      <div className="space-y-3">
+        {items.map((item) => {
+          const isHighlighted = highlightedItemId === item.id;
+          const isExpanded = Boolean(expandedSagas[item.id]);
+          const firstPart = item.isGroup ? item.parts[0] : undefined;
+          const displayYear = item.isGroup
+            ? formatSagaYear(item)
+            : item.releaseYear
+              ? String(item.releaseYear)
+              : null;
+          const watchUrl = buildKinokinoWatchUrl(item);
+
+          const itemComments = item.isGroup
+            ? users.flatMap((u) =>
+                item.parts.flatMap((part) => {
+                  const st = part.statuses[u.id];
+                  const text = st?.comment?.trim();
+                  if (!text) return [];
+                  return [
+                    {
+                      key: `${u.id}-${part.id}`,
+                      user: u,
+                      score: st?.score ?? null,
+                      label: part.title,
+                      comment: text,
+                    },
+                  ];
+                }),
+              )
+            : users.flatMap((u) => {
+                const st = item.statuses[u.id];
+                const text = st?.comment?.trim();
+                if (!text) return [];
+                return [
+                  {
+                    key: u.id,
+                    user: u,
+                    score: st?.score ?? null,
+                    label: null as string | null,
+                    comment: text,
+                  },
+                ];
+              });
+
+          const commentsOpen = Boolean(expandedComments[item.id]);
+
+          return (
+            <article
+              key={item.id}
+              id={`row-${item.id}`}
+              className={`kh-fade-up glass-surface overflow-hidden p-3.5 transition ${
+                isHighlighted ? 'ring-2 ring-[var(--accent)]' : ''
+              }`}
+            >
+              {/* Top Section: Poster + Info + Actions */}
+              <div className="flex items-start gap-3">
+                <div className="shrink-0">
+                  <PosterArtwork
+                    title={item.title}
+                    posterUrl={
+                      item.isGroup ? (firstPart?.posterUrl ?? item.posterUrl) : item.posterUrl
+                    }
+                    theme={
+                      item.isGroup ? (firstPart?.posterTheme ?? item.posterTheme) : item.posterTheme
+                    }
+                    size="md"
+                  />
+                </div>
+
+                <div className="min-w-0 flex-1">
+                  <div className="flex items-start justify-between gap-2">
+                    <div className="min-w-0">
+                      {item.isGroup ? (
+                        <button
+                          type="button"
+                          onClick={() => onToggleSaga(item.id)}
+                          className="text-left text-[15px] font-bold leading-snug text-[var(--text-primary)]"
+                        >
+                          {item.title}
+                        </button>
+                      ) : isSafeLink(item.externalUrl) ? (
+                        <a
+                          href={item.externalUrl}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="inline-flex items-baseline gap-1 text-[15px] font-bold leading-snug text-[var(--text-primary)]"
+                        >
+                          <span className="break-words">{item.title}</span>
+                          <ExternalLink className="h-3 w-3 shrink-0 text-[var(--text-faint)]" />
+                        </a>
+                      ) : (
+                        <h3 className="break-words text-[15px] font-bold leading-snug text-[var(--text-primary)]">
+                          {item.title}
+                        </h3>
+                      )}
+
+                      <div className="mt-0.5 flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-xs text-[var(--text-muted)]">
+                        {item.isGroup && (
+                          <span className="inline-flex items-center gap-1 font-medium text-[var(--accent-text)]">
+                            <Layers className="h-3 w-3" />
+                            {pluralizeParts(item.parts.length)}
+                          </span>
+                        )}
+                        {item.isGroup && displayYear && <span className="opacity-45">·</span>}
+                        {displayYear && <span className="font-mono-num">{displayYear}</span>}
+                        {item.originalTitle && (
+                          <>
+                            {(displayYear || item.isGroup) && (
+                              <span className="opacity-45">·</span>
+                            )}
+                            <span className="truncate max-w-[180px]">{item.originalTitle}</span>
+                          </>
+                        )}
+                      </div>
+                    </div>
+
+                    <div className="shrink-0">
+                      {renderAverageBadge(item.averageScore, item.hasEleven)}
+                    </div>
+                  </div>
+
+                  {item.genreList.length > 0 && (
+                    <div className="mt-1.5 flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-[11px] text-[var(--text-muted)]">
+                      {item.genreList.slice(0, 4).map((genre, idx) => {
+                        const active = activeGenres.includes(genre);
+                        return (
+                          <span key={genre} className="inline-flex items-center gap-1.5">
+                            {idx > 0 && <span className="opacity-45">·</span>}
+                            <button
+                              type="button"
+                              onClick={() => onToggleGenre(genre)}
+                              className={
+                                active ? 'font-semibold text-[var(--accent-text)] underline' : ''
+                              }
+                            >
+                              {genre}
+                            </button>
+                          </span>
+                        );
+                      })}
+                    </div>
+                  )}
+
+                  {/* Mobile quick action row */}
+                  <div className="mt-2.5 flex flex-wrap items-center gap-1.5">
+                    {watchUrl && (
+                      <a
+                        href={watchUrl}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="kh-btn-accent inline-flex h-9 items-center gap-1.5 px-3 text-xs font-semibold whitespace-nowrap"
+                      >
+                        <Play className="h-3.5 w-3.5 fill-current" />
+                        Смотреть
+                      </a>
+                    )}
+
+                    {item.isGroup && (
+                      <button
+                        type="button"
+                        onClick={() => onToggleSaga(item.id)}
+                        className="kh-btn-secondary inline-flex h-9 items-center gap-1 px-2.5 text-xs font-semibold whitespace-nowrap"
+                      >
+                        {isExpanded ? (
+                          <ChevronDown className="h-3.5 w-3.5" />
+                        ) : (
+                          <ChevronRight className="h-3.5 w-3.5" />
+                        )}
+                        {isExpanded ? 'Свернуть' : 'Части'}
+                      </button>
+                    )}
+
+                    {itemComments.length > 0 && (
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setExpandedComments((prev) => ({ ...prev, [item.id]: !prev[item.id] }))
+                        }
+                        className={`inline-flex h-9 items-center gap-1.5 px-2.5 text-xs font-semibold whitespace-nowrap ${
+                          commentsOpen ? 'kh-btn-accent' : 'kh-btn-secondary'
+                        }`}
+                      >
+                        <MessageSquareText className="h-3.5 w-3.5" />
+                        <span className="font-mono-num">{itemComments.length}</span>
+                      </button>
+                    )}
+
+                    <div className="ml-auto">
+                      {renderMobileDeleteButton(
+                        item.id,
+                        item.isGroup ? 'Удалить всю сагу' : 'Удалить тайтл',
+                      )}
+                    </div>
+                  </div>
+                </div>
+              </div>
+
+              {/* Member Scores Grid */}
+              <div className="mt-3 grid grid-cols-2 gap-1.5 border-t border-[var(--border-divider)] pt-3">
+                {users.map((user) => {
+                  if (item.isGroup) {
+                    const agg = item.sagaUserAggregates?.[user.id];
+                    return (
+                      <button
+                        key={user.id}
+                        type="button"
+                        onClick={() => onToggleSaga(item.id)}
+                        className="flex min-h-[42px] items-center justify-between gap-2 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-subtle)] px-2.5 py-1.5 text-left"
+                      >
+                        <span className="flex min-w-0 items-center gap-1.5">
+                          <UserSignatureIcon
+                            iconType={user.iconType}
+                            accentColor={user.accentColor}
+                            avatarUrl={user.avatarUrl}
+                            displayName={user.displayName}
+                            size={16}
+                          />
+                          <span
+                            style={user.nameColor ? { color: user.nameColor } : undefined}
+                            className="truncate text-xs font-semibold text-[var(--text-secondary)]"
+                          >
+                            {user.displayName}
+                          </span>
+                        </span>
+                        <span className="inline-flex shrink-0 items-center gap-1 font-mono-num text-xs font-bold text-[var(--text-primary)]">
+                          {agg?.averageScore !== null && agg?.averageScore !== undefined
+                            ? agg.averageScore.toFixed(1)
+                            : '—'}
+                          {agg?.hasEleven && <Flame className="h-3 w-3 text-amber-400" />}
+                        </span>
+                      </button>
+                    );
+                  }
+                  return renderMobileRatingButton(item, user);
+                })}
+              </div>
+
+              {/* Inline Comments Drawer for Mobile Touch */}
+              {commentsOpen && itemComments.length > 0 && (
+                <div className="mt-3 space-y-2 border-t border-[var(--border-divider)] pt-3">
+                  {itemComments.map((entry) => (
+                    <div
+                      key={entry.key}
+                      className="rounded-xl bg-[var(--bg-subtle)] px-3 py-2 text-xs"
+                    >
+                      <div className="mb-1 flex items-center justify-between gap-2">
+                        <span className="inline-flex min-w-0 items-center gap-1.5 font-semibold text-[var(--text-primary)]">
+                          <UserSignatureIcon
+                            iconType={entry.user.iconType}
+                            accentColor={entry.user.accentColor}
+                            avatarUrl={entry.user.avatarUrl}
+                            displayName={entry.user.displayName}
+                            size={14}
+                          />
+                          <span
+                            style={
+                              entry.user.nameColor ? { color: entry.user.nameColor } : undefined
+                            }
+                            className="truncate"
+                          >
+                            {entry.user.displayName}
+                          </span>
+                          {entry.label && (
+                            <span className="truncate font-normal text-[var(--text-faint)]">
+                              · {entry.label}
+                            </span>
+                          )}
+                        </span>
+                        {entry.score !== null && (
+                          <span className="shrink-0 font-mono-num font-bold text-[var(--accent-text)]">
+                            {entry.score}/11
+                          </span>
+                        )}
+                      </div>
+                      <p className="whitespace-pre-wrap break-words leading-relaxed text-[var(--text-secondary)]">
+                        {entry.comment}
+                      </p>
+                    </div>
+                  ))}
+                </div>
+              )}
+
+              {/* Expanded Saga Parts on Mobile */}
+              {item.isGroup && isExpanded && item.parts.length > 0 && (
+                <div className="mt-3 space-y-2.5 border-t border-[var(--border-divider)] pt-3">
+                  {item.parts.map((part) => {
+                    const partWatchUrl = buildKinokinoWatchUrl(part);
+                    const partHighlighted = highlightedItemId === part.id;
+                    return (
+                      <div
+                        key={part.id}
+                        id={`row-${part.id}`}
+                        className={`rounded-xl border border-[var(--border-divider)] bg-[var(--bg-row-child)] p-2.5 ${
+                          partHighlighted ? 'ring-2 ring-[var(--accent)]' : ''
+                        }`}
+                      >
+                        <div className="flex items-start gap-2.5">
+                          <PosterArtwork
+                            title={part.title}
+                            posterUrl={part.posterUrl}
+                            theme={part.posterTheme}
+                            size="xs"
+                          />
+                          <div className="min-w-0 flex-1">
+                            <div className="flex items-start justify-between gap-2">
+                              <div className="min-w-0">
+                                <span className="font-mono-num text-[11px] text-[var(--text-faint)]">
+                                  {part.partOrder ?? '•'}.{' '}
+                                </span>
+                                <span className="text-xs font-bold text-[var(--text-primary)]">
+                                  {part.title}
+                                </span>
+                                {part.releaseYear && (
+                                  <span className="ml-1.5 font-mono-num text-[11px] text-[var(--text-muted)]">
+                                    {part.releaseYear}
+                                  </span>
+                                )}
+                              </div>
+                              {renderAverageBadge(part.averageScore, part.hasEleven)}
+                            </div>
+
+                            <div className="mt-2 flex items-center gap-1.5">
+                              {partWatchUrl && (
+                                <a
+                                  href={partWatchUrl}
+                                  target="_blank"
+                                  rel="noopener noreferrer"
+                                  className="kh-btn-accent inline-flex h-8 items-center gap-1 px-2.5 text-[11px] font-semibold"
+                                >
+                                  <Play className="h-3 w-3 fill-current" />
+                                  Смотреть
+                                </a>
+                              )}
+                              <div className="ml-auto">
+                                {renderMobileDeleteButton(
+                                  part.id,
+                                  `Удалить часть «${part.title}»`,
+                                )}
+                              </div>
+                            </div>
+                          </div>
+                        </div>
+
+                        <div className="mt-2.5 grid grid-cols-2 gap-1.5">
+                          {users.map((user) => renderMobileRatingButton(part, user))}
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+            </article>
+          );
+        })}
+      </div>
+    );
+  }
+
   const renderWatchCell = (item: MediaItemWithDetails, compact = false) => {
     if (!showWatchColumn) return null;
     const watchUrl = buildKinokinoWatchUrl(item);
@@ -438,6 +943,24 @@ export function MediaTable({
                   <Fragment key={item.id}>
                     <tr
                       id={`row-${item.id}`}
+                      onMouseEnter={(e) => {
+                        if (openCell) return;
+                        const rect = e.currentTarget.getBoundingClientRect();
+                        onPreviewEnter?.(item.id, {
+                          mode: 'row',
+                          rect: {
+                            left: rect.left,
+                            right: rect.right,
+                            top: rect.top,
+                            bottom: rect.bottom,
+                            width: rect.width,
+                            height: rect.height,
+                          },
+                          pointerX: e.clientX,
+                        });
+                      }}
+                      onMouseMove={(e) => onPreviewMove?.(e.clientX)}
+                      onMouseLeave={() => onPreviewLeave?.()}
                       className={`kh-fade-up group transition-colors ${
                         isHighlighted
                           ? 'bg-[var(--accent-highlight)]'
@@ -451,7 +974,6 @@ export function MediaTable({
                           posterUrl={firstPart?.posterUrl ?? item.posterUrl}
                           theme={firstPart?.posterTheme ?? item.posterTheme}
                           size={posterSize}
-                          enableHoverPreview
                         />
                       </td>
 
@@ -471,7 +993,7 @@ export function MediaTable({
                           </button>
 
                           <div className="min-w-0">
-                            <div className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5">
+                            <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
                               <button
                                 type="button"
                                 onClick={() => onToggleSaga(item.id)}
@@ -481,15 +1003,15 @@ export function MediaTable({
                               >
                                 {item.title}
                               </button>
+                              <span className="inline-flex items-center gap-1 font-mono-num text-[11px] font-medium text-[var(--accent-text)]">
+                                <Layers className="h-3 w-3" />
+                                {pluralizeParts(item.parts.length)}
+                              </span>
                               {sagaYear && (
                                 <span className="font-mono-num text-xs text-[var(--text-muted)]">
                                   {sagaYear}
                                 </span>
                               )}
-                              <span className="inline-flex items-center gap-1 font-mono-num text-xs text-[var(--accent-text)]">
-                                <Layers className="h-3 w-3" />
-                                {pluralizeParts(item.parts.length)}
-                              </span>
                             </div>
 
                             {item.genreList.length > 0 && (
@@ -622,6 +1144,24 @@ export function MediaTable({
                           <tr
                             key={part.id}
                             id={`row-${part.id}`}
+                            onMouseEnter={(e) => {
+                              if (openCell) return;
+                              const rect = e.currentTarget.getBoundingClientRect();
+                              onPreviewEnter?.(part.id, {
+                                mode: 'row',
+                                rect: {
+                                  left: rect.left,
+                                  right: rect.right,
+                                  top: rect.top,
+                                  bottom: rect.bottom,
+                                  width: rect.width,
+                                  height: rect.height,
+                                },
+                                pointerX: e.clientX,
+                              });
+                            }}
+                            onMouseMove={(e) => onPreviewMove?.(e.clientX)}
+                            onMouseLeave={() => onPreviewLeave?.()}
                             className={`transition-colors ${
                               partHighlighted
                                 ? 'bg-[var(--accent-highlight)]'
@@ -635,7 +1175,6 @@ export function MediaTable({
                                 posterUrl={part.posterUrl}
                                 theme={part.posterTheme}
                                 size="xs"
-                                enableHoverPreview
                               />
                             </td>
 
@@ -701,6 +1240,24 @@ export function MediaTable({
                 <tr
                   key={item.id}
                   id={`row-${item.id}`}
+                  onMouseEnter={(e) => {
+                    if (openCell) return;
+                    const rect = e.currentTarget.getBoundingClientRect();
+                    onPreviewEnter?.(item.id, {
+                      mode: 'row',
+                      rect: {
+                        left: rect.left,
+                        right: rect.right,
+                        top: rect.top,
+                        bottom: rect.bottom,
+                        width: rect.width,
+                        height: rect.height,
+                      },
+                      pointerX: e.clientX,
+                    });
+                  }}
+                  onMouseMove={(e) => onPreviewMove?.(e.clientX)}
+                  onMouseLeave={() => onPreviewLeave?.()}
                   className={`kh-fade-up transition-colors ${
                     isHighlighted
                       ? 'bg-[var(--accent-highlight)]'
@@ -714,7 +1271,6 @@ export function MediaTable({
                       posterUrl={item.posterUrl}
                       theme={item.posterTheme}
                       size={posterSize}
-                      enableHoverPreview
                     />
                   </td>
 

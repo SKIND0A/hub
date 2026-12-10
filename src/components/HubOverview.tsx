@@ -63,8 +63,8 @@ function CategoryTopShowcase({
   const Icon = CATEGORY_ICONS[card.category];
 
   return (
-    <section className="glass-surface p-5 transition hover:border-[var(--accent-border)] sm:p-6">
-      <div className="flex flex-wrap items-start justify-between gap-4">
+    <section className="glass-surface p-4 transition hover:border-[var(--accent-border)] sm:p-6">
+      <div className="flex flex-wrap items-start justify-between gap-3 sm:gap-4">
         <div>
           <div className="mb-1 flex items-center gap-2 text-[var(--accent-text)]">
             <Icon className="h-4 w-4" />
@@ -72,7 +72,7 @@ function CategoryTopShowcase({
               {CATEGORY_SUBTITLES[card.category]}
             </span>
           </div>
-          <h2 className="text-2xl font-extrabold tracking-tight text-[var(--text-primary)]">
+          <h2 className="text-xl font-extrabold tracking-tight text-[var(--text-primary)] sm:text-2xl">
             {meta.label}
           </h2>
           <p className="mt-1 text-xs text-[var(--text-muted)]">
@@ -108,13 +108,13 @@ function CategoryTopShowcase({
       </div>
 
       {card.recentRated.length > 0 ? (
-        <div className="mt-5 grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-5">
+        <div className="mt-4 grid grid-cols-2 gap-2.5 sm:mt-5 sm:grid-cols-3 sm:gap-3 lg:grid-cols-5">
           {card.recentRated.map((item, idx) => (
             <button
               key={item.id}
               type="button"
               onClick={() => onSelectCategory(card.category, item.id)}
-              className="group flex flex-col justify-between rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-subtle)] p-3 text-left transition hover:border-[var(--accent-border)] hover:bg-[var(--bg-hover)]"
+              className="group flex flex-col justify-between rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-subtle)] p-2.5 text-left transition hover:border-[var(--accent-border)] hover:bg-[var(--bg-hover)] sm:p-3"
             >
               <div>
                 <div className="mb-3 flex items-start justify-between gap-2">

@@ -33,10 +33,12 @@ import {
 } from './types/media';
 import { THEME_PRESETS, type LayoutMode } from './types/appearance';
 import { useAppearance } from './hooks/useAppearance';
+import { useDesktopHoverPreview } from './hooks/useDesktopHoverPreview';
 import { LoginView } from './components/LoginView';
 import { HubOverview } from './components/HubOverview';
 import { MediaTable, type SortMode } from './components/MediaTable';
 import { MediaPosterGrid } from './components/MediaPosterGrid';
+import { MediaPreviewCard } from './components/MediaPreviewCard';
 import { AddMediaModal } from './components/AddMediaModal';
 import { ManageUsersModal } from './components/ManageUsersModal';
 import { ProfileModal } from './components/ProfileModal';
@@ -204,6 +206,41 @@ export default function App() {
   // Roulette state
   const [rouletteIndex, setRouletteIndex] = useState(0);
   const [spinning, setSpinning] = useState(false);
+
+  // Desktop 0.5s hover preview card state
+  const hoverPreview = useDesktopHoverPreview();
+
+  const previewItem = useMemo(() => {
+    if (!hoverPreview.renderedItemId) return null;
+    for (const item of items) {
+      if (item.id === hoverPreview.renderedItemId) return item;
+      if (item.isGroup) {
+        const part = item.parts.find((p) => p.id === hoverPreview.renderedItemId);
+        if (part) return part;
+      }
+    }
+    return null;
+  }, [items, hoverPreview.renderedItemId]);
+
+  useEffect(() => {
+    if (
+      viewMode !== 'table' ||
+      addModalOpen ||
+      settingsModalOpen ||
+      usersModalOpen ||
+      profileModalOpen
+    ) {
+      hoverPreview.hideNow();
+    }
+  }, [
+    viewMode,
+    activeCategory,
+    addModalOpen,
+    settingsModalOpen,
+    usersModalOpen,
+    profileModalOpen,
+    hoverPreview.hideNow,
+  ]);
 
   const loadCategory = useCallback(async (category: MediaCategory) => {
     setLoadingCategory(true);
@@ -580,8 +617,8 @@ export default function App() {
   const isSidebarNav = settings.navStyle === 'sidebar';
   const isCompactDensity = settings.density === 'compact';
 
-  const sectionSpace = isCompactDensity ? 'space-y-3.5' : 'space-y-5';
-  const cardPad = isCompactDensity ? 'p-3.5 sm:p-4' : 'p-4 sm:p-5';
+  const sectionSpace = isCompactDensity ? 'space-y-3 sm:space-y-3.5' : 'space-y-4 sm:space-y-5';
+  const cardPad = isCompactDensity ? 'p-3 sm:p-4' : 'p-3.5 sm:p-5';
 
   const renderTopWidgets = () => {
     if (settings.headerStats === 'hidden') return null;
@@ -652,53 +689,59 @@ export default function App() {
     }
 
     return (
-      <section className="grid gap-4 lg:grid-cols-12">
+      <section className="grid gap-3 sm:gap-4 lg:grid-cols-12">
         {/* Left 2x2 Stats */}
-        <div className="grid grid-cols-2 gap-3.5 lg:col-span-7">
+        <div className="grid grid-cols-2 gap-2.5 sm:gap-3.5 lg:col-span-7">
           <div className={`glass-surface ${cardPad}`}>
-            <p className="font-mono-num text-[11px] font-medium tracking-wider text-[var(--text-muted)]">
+            <p className="font-mono-num text-[10px] font-medium tracking-wider text-[var(--text-muted)] sm:text-[11px]">
               В РАЗДЕЛЕ
             </p>
-            <p className="mt-1.5 font-mono-num text-3xl font-extrabold text-[var(--text-primary)]">
+            <p className="mt-1 font-mono-num text-2xl font-extrabold text-[var(--text-primary)] sm:mt-1.5 sm:text-3xl">
               {stats?.topLevelCount ?? 0}
             </p>
-            <p className="mt-1 text-xs text-[var(--text-muted)]">
+            <p className="mt-1 text-[11px] text-[var(--text-muted)] sm:text-xs">
               <span className="font-mono-num">{stats?.sagaCount ?? 0}</span> саг ·{' '}
-              <span className="font-mono-num">{stats?.totalEntitiesCount ?? 0}</span> ед. контента
+              <span className="font-mono-num">{stats?.totalEntitiesCount ?? 0}</span> ед.
             </p>
           </div>
 
           <div className={`glass-surface ${cardPad}`}>
-            <p className="font-mono-num text-[11px] font-medium tracking-wider text-[var(--text-muted)]">
-              СРЕДНИЙ БАЛЛ КЛУБА
+            <p className="font-mono-num text-[10px] font-medium tracking-wider text-[var(--text-muted)] sm:text-[11px]">
+              СРЕДНИЙ БАЛЛ
             </p>
-            <p className="mt-1.5 font-mono-num text-3xl font-extrabold text-[var(--text-primary)]">
+            <p className="mt-1 font-mono-num text-2xl font-extrabold text-[var(--text-primary)] sm:mt-1.5 sm:text-3xl">
               {stats?.clubAverage !== null && stats?.clubAverage !== undefined
                 ? stats.clubAverage.toFixed(1)
                 : '—'}
             </p>
-            <p className="mt-1 text-xs text-[var(--score-high-text)]">по оценённым тайтлам</p>
+            <p className="mt-1 text-[11px] text-[var(--score-high-text)] sm:text-xs">
+              по оценённым
+            </p>
           </div>
 
           <div className={`glass-surface ${cardPad}`}>
-            <p className="inline-flex items-center gap-1 font-mono-num text-[11px] font-medium tracking-wider text-[var(--text-muted)]">
+            <p className="inline-flex items-center gap-1 font-mono-num text-[10px] font-medium tracking-wider text-[var(--text-muted)] sm:text-[11px]">
               ШЕДЕВРЫ 11
-              <Flame className="h-3.5 w-3.5 text-amber-500" />
+              <Flame className="h-3 w-3 text-amber-500 sm:h-3.5 sm:w-3.5" />
             </p>
-            <p className="mt-1.5 font-mono-num text-3xl font-extrabold text-[var(--text-primary)]">
+            <p className="mt-1 font-mono-num text-2xl font-extrabold text-[var(--text-primary)] sm:mt-1.5 sm:text-3xl">
               {stats?.masterpieceCount ?? 0}
             </p>
-            <p className="mt-1 text-xs text-[var(--masterpiece-text)]">золотой фонд компании</p>
+            <p className="mt-1 text-[11px] text-[var(--masterpiece-text)] sm:text-xs">
+              золотой фонд
+            </p>
           </div>
 
           <div className={`glass-surface ${cardPad}`}>
-            <p className="font-mono-num text-[11px] font-medium tracking-wider text-[var(--text-muted)]">
+            <p className="font-mono-num text-[10px] font-medium tracking-wider text-[var(--text-muted)] sm:text-[11px]">
               НЕ СМОТРЕЛ НИКТО
             </p>
-            <p className="mt-1.5 font-mono-num text-3xl font-extrabold text-[var(--text-primary)]">
+            <p className="mt-1 font-mono-num text-2xl font-extrabold text-[var(--text-primary)] sm:mt-1.5 sm:text-3xl">
               {stats?.unwatchedCount ?? 0}
             </p>
-            <p className="mt-1 text-xs text-[var(--text-muted)]">кандидаты на вечер</p>
+            <p className="mt-1 text-[11px] text-[var(--text-muted)] sm:text-xs">
+              кандидаты на вечер
+            </p>
           </div>
         </div>
 
@@ -774,17 +817,17 @@ export default function App() {
     <main
       className={
         isSidebarNav
-          ? 'mx-auto w-full max-w-[1360px] flex-1 px-4 pb-16 pt-6 sm:px-6 lg:px-8'
-          : 'mx-auto max-w-[1320px] px-4 pb-16 pt-7 sm:px-6'
+          ? 'mx-auto w-full max-w-[1360px] flex-1 px-3 pb-14 pt-4 sm:px-6 sm:pb-16 sm:pt-6 lg:px-8'
+          : 'mx-auto max-w-[1320px] px-3 pb-14 pt-5 sm:px-6 sm:pb-16 sm:pt-7'
       }
     >
       {toastError && (
-        <div className="mb-5 flex items-center justify-between rounded-xl border border-[var(--danger-border)] bg-[var(--danger-bg)] px-4 py-2.5 text-xs text-[var(--danger-text)]">
+        <div className="mb-4 flex items-center justify-between gap-3 rounded-xl border border-[var(--danger-border)] bg-[var(--danger-bg)] px-3.5 py-2.5 text-xs text-[var(--danger-text)] sm:mb-5 sm:px-4">
           <span>{toastError}</span>
           <button
             type="button"
             onClick={() => setToastError(null)}
-            className="font-semibold underline"
+            className="shrink-0 font-semibold underline"
           >
             Скрыть
           </button>
@@ -792,9 +835,9 @@ export default function App() {
       )}
 
       {/* Workspace Header */}
-      <section className="mb-6 flex flex-wrap items-center justify-between gap-4">
+      <section className="mb-4 flex flex-col gap-3 sm:mb-6 sm:flex-row sm:flex-wrap sm:items-center sm:justify-between sm:gap-4">
         <div>
-          <h1 className="text-3xl font-extrabold tracking-tight text-[var(--text-primary)] sm:text-[34px]">
+          <h1 className="text-2xl font-extrabold tracking-tight text-[var(--text-primary)] sm:text-[34px]">
             {viewMode === 'hub'
               ? 'Обзор Кинохаба'
               : isSidebarNav
@@ -809,12 +852,12 @@ export default function App() {
           )}
         </div>
 
-        <div className="flex flex-wrap items-center gap-2.5">
+        <div className="flex flex-wrap items-center gap-2 sm:gap-2.5">
           {!isSidebarNav && (
             <button
               type="button"
               onClick={() => setSettingsModalOpen(true)}
-              className="kh-btn-secondary inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold whitespace-nowrap"
+              className="kh-btn-secondary inline-flex min-h-[38px] items-center gap-1.5 px-3 py-2 text-xs font-semibold whitespace-nowrap sm:px-3.5"
             >
               <SlidersHorizontal className="h-3.5 w-3.5 text-[var(--accent-text)]" />
               Настройки
@@ -825,7 +868,7 @@ export default function App() {
             <button
               type="button"
               onClick={() => setUsersModalOpen(true)}
-              className="kh-btn-secondary inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold whitespace-nowrap"
+              className="kh-btn-secondary inline-flex min-h-[38px] items-center gap-1.5 px-3 py-2 text-xs font-semibold whitespace-nowrap sm:px-3.5"
             >
               <UserCog className="h-3.5 w-3.5" />
               Аккаунты
@@ -835,7 +878,7 @@ export default function App() {
           <button
             type="button"
             onClick={() => setAddModalOpen(true)}
-            className="kh-btn-primary inline-flex items-center gap-1.5 px-4 py-2 text-xs font-bold whitespace-nowrap"
+            className="kh-btn-primary inline-flex min-h-[38px] flex-1 items-center justify-center gap-1.5 px-4 py-2 text-xs font-bold whitespace-nowrap sm:flex-none"
           >
             <Plus className="h-4 w-4 stroke-[2.5]" />
             {viewMode === 'table' ? activeCategoryMeta.addButtonLabel : 'Добавить контент'}
@@ -854,9 +897,13 @@ export default function App() {
         <div className={sectionSpace}>
           {renderTopWidgets()}
 
-          {/* Category Tabs (in topbar mode or mobile sidebar fallback) + Quick Layout Switcher */}
-          <section className="flex flex-wrap items-center justify-between gap-3">
-            <div className={`flex flex-wrap items-center gap-2 ${isSidebarNav ? 'lg:hidden' : ''}`}>
+          {/* Category Tabs (horizontal scroll on phones, wrapped on desktop) + Quick Layout Switcher */}
+          <section className="flex flex-col gap-2.5 sm:flex-row sm:flex-wrap sm:items-center sm:justify-between sm:gap-3">
+            <div
+              className={`no-scrollbar -mx-1 flex flex-nowrap items-center gap-2 overflow-x-auto px-1 pb-0.5 sm:mx-0 sm:flex-wrap sm:overflow-visible sm:px-0 sm:pb-0 ${
+                isSidebarNav ? 'lg:hidden' : ''
+              }`}
+            >
               {VISIBLE_CATEGORIES.map((cat) => {
                 const Icon = CATEGORY_ICONS[cat.id];
                 const isActive = activeCategory === cat.id;
@@ -865,7 +912,7 @@ export default function App() {
                     key={cat.id}
                     type="button"
                     onClick={() => handleSwitchCategory(cat.id)}
-                    className={`inline-flex items-center gap-2 px-3.5 py-2 text-xs font-semibold transition whitespace-nowrap ${
+                    className={`inline-flex min-h-[38px] shrink-0 items-center gap-2 px-3 py-2 text-xs font-semibold transition whitespace-nowrap sm:px-3.5 ${
                       isActive ? 'kh-btn-accent' : 'kh-btn-secondary'
                     }`}
                   >
@@ -886,7 +933,7 @@ export default function App() {
             </div>
 
             {/* Quick View Mode Switcher */}
-            <div className="ml-auto inline-flex items-center gap-1 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-subtle)] p-1">
+            <div className="inline-flex w-full items-center gap-1 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-subtle)] p-1 sm:ml-auto sm:w-auto">
               {QUICK_LAYOUT_BUTTONS.map((btn) => {
                 const Icon = btn.icon;
                 const active = settings.layout === btn.id;
@@ -895,14 +942,14 @@ export default function App() {
                     key={btn.id}
                     type="button"
                     onClick={() => updateSettings({ layout: btn.id })}
-                    className={`inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-xs font-semibold transition whitespace-nowrap ${
+                    className={`inline-flex flex-1 items-center justify-center gap-1.5 rounded-lg px-2.5 py-1.5 text-xs font-semibold transition whitespace-nowrap sm:flex-none ${
                       active
                         ? 'bg-[var(--bg-surface-solid)] text-[var(--text-primary)] shadow-sm ring-1 ring-[var(--accent-border)]'
                         : 'text-[var(--text-muted)] hover:text-[var(--text-primary)]'
                     }`}
                   >
                     <Icon className="h-3.5 w-3.5" />
-                    <span className="hidden sm:inline">{btn.label}</span>
+                    <span>{btn.label}</span>
                   </button>
                 );
               })}
@@ -910,8 +957,8 @@ export default function App() {
           </section>
 
           {/* Filters & Search Bar */}
-          <section className={`glass-surface space-y-3.5 ${isCompactDensity ? 'p-3.5' : 'p-4'}`}>
-            <div className="grid gap-3 md:grid-cols-[1fr_220px_auto_auto]">
+          <section className={`glass-surface space-y-3 ${isCompactDensity ? 'p-3 sm:p-3.5' : 'p-3.5 sm:p-4'}`}>
+            <div className="grid gap-2.5 sm:gap-3 md:grid-cols-[1fr_220px_auto_auto]">
               <div>
                 <label
                   htmlFor="table-search"
@@ -954,39 +1001,43 @@ export default function App() {
                 </select>
               </div>
 
-              <div className="flex items-end">
-                <button
-                  type="button"
-                  onClick={() => setOnlyUnwatched((prev) => !prev)}
-                  className={`inline-flex h-[38px] items-center gap-1.5 px-3.5 text-xs font-semibold transition whitespace-nowrap ${
-                    onlyUnwatched ? 'kh-btn-accent' : 'kh-btn-secondary'
-                  }`}
-                >
-                  <EyeOff className="h-3.5 w-3.5" />
-                  Не смотрел никто
-                </button>
-              </div>
+              <div className="grid grid-cols-2 gap-2 md:contents">
+                <div className="flex items-end">
+                  <button
+                    type="button"
+                    onClick={() => setOnlyUnwatched((prev) => !prev)}
+                    className={`inline-flex h-[38px] w-full items-center justify-center gap-1.5 px-3 text-xs font-semibold transition whitespace-nowrap md:w-auto md:px-3.5 ${
+                      onlyUnwatched ? 'kh-btn-accent' : 'kh-btn-secondary'
+                    }`}
+                  >
+                    <EyeOff className="h-3.5 w-3.5 shrink-0" />
+                    <span className="truncate">Не смотрел никто</span>
+                  </button>
+                </div>
 
-              <div className="flex items-end">
-                <button
-                  type="button"
-                  onClick={handleToggleAllSagas}
-                  disabled={sagaIds.length === 0}
-                  className="kh-btn-secondary inline-flex h-[38px] items-center gap-1.5 px-3.5 text-xs font-semibold disabled:opacity-40 whitespace-nowrap"
-                >
-                  <ChevronsUpDown className="h-3.5 w-3.5" />
-                  {anySagaExpanded ? 'Свернуть саги' : 'Развернуть саги'}
-                </button>
+                <div className="flex items-end">
+                  <button
+                    type="button"
+                    onClick={handleToggleAllSagas}
+                    disabled={sagaIds.length === 0}
+                    className="kh-btn-secondary inline-flex h-[38px] w-full items-center justify-center gap-1.5 px-3 text-xs font-semibold disabled:opacity-40 whitespace-nowrap md:w-auto md:px-3.5"
+                  >
+                    <ChevronsUpDown className="h-3.5 w-3.5 shrink-0" />
+                    <span className="truncate">
+                      {anySagaExpanded ? 'Свернуть саги' : 'Развернуть саги'}
+                    </span>
+                  </button>
+                </div>
               </div>
             </div>
 
             {/* Dynamic Genre Filter Buttons */}
             {availableGenres.length > 0 && (
-              <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
+              <div className="no-scrollbar -mx-1 flex flex-nowrap items-center gap-1.5 overflow-x-auto px-1 pt-0.5 sm:mx-0 sm:flex-wrap sm:overflow-visible sm:px-0">
                 <button
                   type="button"
                   onClick={() => setSelectedGenres([])}
-                  className={`rounded-lg px-2.5 py-1 text-xs font-medium transition whitespace-nowrap ${
+                  className={`shrink-0 rounded-lg px-2.5 py-1.5 text-xs font-medium transition whitespace-nowrap sm:py-1 ${
                     selectedGenres.length === 0 ? 'kh-btn-accent' : 'kh-btn-secondary'
                   }`}
                 >
@@ -999,7 +1050,7 @@ export default function App() {
                       key={genre}
                       type="button"
                       onClick={() => handleToggleGenre(genre)}
-                      className={`rounded-lg px-2.5 py-1 text-xs font-medium transition whitespace-nowrap ${
+                      className={`shrink-0 rounded-lg px-2.5 py-1.5 text-xs font-medium transition whitespace-nowrap sm:py-1 ${
                         active ? 'kh-btn-accent' : 'kh-btn-secondary'
                       }`}
                     >
@@ -1041,6 +1092,10 @@ export default function App() {
                 }
                 onDelete={(itemId) => void handleDelete(itemId)}
                 onOpenAddModal={() => setAddModalOpen(true)}
+                onPreviewEnter={hoverPreview.scheduleOpen}
+                onPreviewMove={hoverPreview.updatePointerX}
+                onPreviewLeave={hoverPreview.scheduleClose}
+                onPreviewHide={hoverPreview.hideNow}
               />
             ) : (
               <MediaTable
@@ -1064,6 +1119,10 @@ export default function App() {
                 }
                 onDelete={(itemId) => void handleDelete(itemId)}
                 onOpenAddModal={() => setAddModalOpen(true)}
+                onPreviewEnter={hoverPreview.scheduleOpen}
+                onPreviewMove={hoverPreview.updatePointerX}
+                onPreviewLeave={hoverPreview.scheduleClose}
+                onPreviewHide={hoverPreview.hideNow}
               />
             )}
 
@@ -1082,7 +1141,7 @@ export default function App() {
   );
 
   return (
-    <div className="min-h-screen">
+    <div className="min-h-screen overflow-x-clip">
       {isSidebarNav ? (
         <div className="flex min-h-screen flex-col lg:flex-row">
           {/* Desktop Left Sidebar */}
@@ -1208,19 +1267,19 @@ export default function App() {
 
           {/* Mobile Header Fallback for Sidebar Mode */}
           <header className="sticky top-0 z-30 border-b border-[var(--border-subtle)] bg-[var(--bg-header)] backdrop-blur-md lg:hidden">
-            <div className="flex items-center justify-between gap-3 px-4 py-3">
+            <div className="flex items-center justify-between gap-2 px-3 py-2.5 sm:px-4 sm:py-3">
               <button
                 type="button"
                 onClick={() => setViewMode('table')}
-                className="text-lg font-extrabold tracking-tight text-[var(--text-primary)] whitespace-nowrap"
+                className="text-base font-extrabold tracking-tight text-[var(--text-primary)] whitespace-nowrap sm:text-lg"
               >
                 Кинохаб
               </button>
-              <div className="flex items-center gap-2">
+              <div className="flex items-center gap-1.5 sm:gap-2">
                 <button
                   type="button"
                   onClick={() => setViewMode(viewMode === 'hub' ? 'table' : 'hub')}
-                  className="kh-btn-secondary px-2.5 py-1.5 text-xs font-semibold whitespace-nowrap"
+                  className="kh-btn-secondary min-h-[36px] px-2.5 py-1.5 text-xs font-semibold whitespace-nowrap"
                 >
                   {viewMode === 'hub' ? 'Каталог' : 'Обзор'}
                 </button>
@@ -1228,7 +1287,7 @@ export default function App() {
                   type="button"
                   onClick={() => setProfileModalOpen(true)}
                   aria-label="Профиль"
-                  className="kh-btn-secondary inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-semibold whitespace-nowrap"
+                  className="kh-btn-secondary inline-flex min-h-[36px] items-center gap-1.5 px-2 py-1.5 text-xs font-semibold whitespace-nowrap sm:px-2.5"
                 >
                   <UserSignatureIcon
                     iconType={currentUser.iconType}
@@ -1237,13 +1296,13 @@ export default function App() {
                     displayName={currentUser.displayName}
                     size={16}
                   />
-                  Профиль
+                  <span className="hidden sm:inline">Профиль</span>
                 </button>
                 <button
                   type="button"
                   onClick={() => setSettingsModalOpen(true)}
                   aria-label="Настройки"
-                  className="kh-btn-secondary p-1.5"
+                  className="kh-btn-secondary flex h-9 w-9 items-center justify-center"
                 >
                   <SlidersHorizontal className="h-4 w-4 text-[var(--accent-text)]" />
                 </button>
@@ -1251,7 +1310,7 @@ export default function App() {
                   type="button"
                   onClick={() => void handleLogout()}
                   aria-label="Выйти"
-                  className="kh-btn-secondary p-1.5"
+                  className="kh-btn-secondary flex h-9 w-9 items-center justify-center"
                 >
                   <LogOut className="h-4 w-4" />
                 </button>
@@ -1265,16 +1324,16 @@ export default function App() {
         <>
           {/* Classic Top Bar */}
           <header className="sticky top-0 z-30 border-b border-[var(--border-subtle)] bg-[var(--bg-header)] backdrop-blur-md">
-            <div className="mx-auto flex max-w-[1320px] items-center justify-between gap-6 px-4 py-3 sm:px-6">
+            <div className="mx-auto flex max-w-[1320px] items-center justify-between gap-2 px-3 py-2.5 sm:gap-6 sm:px-6 sm:py-3">
               <button
                 type="button"
                 onClick={() => setViewMode('table')}
-                className="text-lg font-extrabold tracking-tight text-[var(--text-primary)] whitespace-nowrap shrink-0"
+                className="text-base font-extrabold tracking-tight text-[var(--text-primary)] whitespace-nowrap shrink-0 sm:text-lg"
               >
                 Кинохаб
               </button>
 
-              <nav className="flex items-center gap-6 text-xs font-semibold">
+              <nav className="flex items-center gap-3.5 text-xs font-semibold sm:gap-6">
                 <button
                   type="button"
                   onClick={() => setViewMode('table')}
@@ -1297,11 +1356,12 @@ export default function App() {
                   }`}
                 >
                   <LayoutGrid className="h-3.5 w-3.5" />
-                  Обзор хаба
+                  <span className="sm:hidden">Обзор</span>
+                  <span className="hidden sm:inline">Обзор хаба</span>
                 </button>
               </nav>
 
-              <div className="flex items-center gap-2 shrink-0">
+              <div className="flex items-center gap-1.5 shrink-0 sm:gap-2">
                 <button
                   type="button"
                   onClick={() => setProfileModalOpen(true)}
@@ -1324,18 +1384,29 @@ export default function App() {
                 <button
                   type="button"
                   onClick={() => setProfileModalOpen(true)}
-                  className="kh-btn-secondary inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold whitespace-nowrap shrink-0"
+                  aria-label="Профиль"
+                  className="kh-btn-secondary inline-flex min-h-[36px] items-center gap-1.5 px-2 py-1.5 text-xs font-semibold whitespace-nowrap shrink-0 sm:px-3"
                 >
-                  <UserCircle2 className="h-3.5 w-3.5 text-[var(--accent-text)]" />
-                  Профиль
+                  <span className="sm:hidden">
+                    <UserSignatureIcon
+                      iconType={currentUser.iconType}
+                      accentColor={currentUser.accentColor}
+                      avatarUrl={currentUser.avatarUrl}
+                      displayName={currentUser.displayName}
+                      size={16}
+                    />
+                  </span>
+                  <UserCircle2 className="hidden h-3.5 w-3.5 text-[var(--accent-text)] sm:block" />
+                  <span className="hidden sm:inline">Профиль</span>
                 </button>
                 <button
                   type="button"
                   onClick={() => void handleLogout()}
-                  className="kh-btn-secondary inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium whitespace-nowrap shrink-0"
+                  aria-label="Выйти"
+                  className="kh-btn-secondary inline-flex min-h-[36px] items-center justify-center gap-1.5 px-2.5 py-1.5 text-xs font-medium whitespace-nowrap shrink-0 sm:px-3"
                 >
                   <LogOut className="h-3.5 w-3.5" />
-                  Выйти
+                  <span className="hidden sm:inline">Выйти</span>
                 </button>
               </div>
             </div>
@@ -1343,6 +1414,19 @@ export default function App() {
 
           {renderMainWorkspace()}
         </>
+      )}
+
+      {viewMode === 'table' && previewItem && hoverPreview.anchor && (
+        <MediaPreviewCard
+          item={previewItem}
+          anchor={hoverPreview.anchor}
+          users={users}
+          currentUserId={currentUser.id}
+          isVisible={hoverPreview.isVisible}
+          onMouseEnter={hoverPreview.keepOpen}
+          onMouseLeave={hoverPreview.scheduleClose}
+          onClose={hoverPreview.hideNow}
+        />
       )}
 
       {profileModalOpen && (

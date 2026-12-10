@@ -13,6 +13,7 @@ import {
 } from 'lucide-react';
 import type { MediaItemWithDetails, PublicUser } from '../types/media';
 import type { DensityMode } from '../types/appearance';
+import type { PreviewAnchor } from '../hooks/useDesktopHoverPreview';
 import { PosterArtwork } from './PosterArtwork';
 import { UserSignatureIcon } from './UserBadge';
 import { ScorePopover, type AnchorRect } from './ScorePopover';
@@ -43,6 +44,10 @@ interface MediaPosterGridProps {
   ) => void;
   onDelete: (mediaItemId: string) => void;
   onOpenAddModal: () => void;
+  onPreviewEnter?: (itemId: string, anchor: PreviewAnchor) => void;
+  onPreviewMove?: (clientX: number) => void;
+  onPreviewLeave?: () => void;
+  onPreviewHide?: () => void;
 }
 
 export function MediaPosterGrid({
@@ -59,6 +64,10 @@ export function MediaPosterGrid({
   onRate,
   onDelete,
   onOpenAddModal,
+  onPreviewEnter,
+  onPreviewMove,
+  onPreviewLeave,
+  onPreviewHide,
 }: MediaPosterGridProps) {
   const [openCell, setOpenCell] = useState<{
     itemId: string;
@@ -103,7 +112,7 @@ export function MediaPosterGrid({
     );
   }
 
-  const gridGap = density === 'compact' ? 'gap-3' : 'gap-4';
+  const gridGap = density === 'compact' ? 'gap-2.5 sm:gap-3' : 'gap-2.5 sm:gap-4';
   const gridCols =
     density === 'compact'
       ? 'grid-cols-2 sm:grid-cols-3 md:grid-cols-4 xl:grid-cols-5'
@@ -114,6 +123,7 @@ export function MediaPosterGrid({
     itemId: string,
     userId: string,
   ) => {
+    onPreviewHide?.();
     const isSame = openCell?.itemId === itemId && openCell?.userId === userId;
     if (isSame) {
       setOpenCell(null);
@@ -151,6 +161,23 @@ export function MediaPosterGrid({
           <Fragment key={item.id}>
             <article
               id={`row-${item.id}`}
+              onMouseEnter={(e) => {
+                if (openCell) return;
+                const rect = e.currentTarget.getBoundingClientRect();
+                onPreviewEnter?.(item.id, {
+                  mode: 'card',
+                  rect: {
+                    left: rect.left,
+                    right: rect.right,
+                    top: rect.top,
+                    bottom: rect.bottom,
+                    width: rect.width,
+                    height: rect.height,
+                  },
+                  pointerX: e.clientX,
+                });
+              }}
+              onMouseLeave={() => onPreviewLeave?.()}
               className={`kh-fade-up glass-surface group flex flex-col overflow-hidden transition ${
                 isHighlighted
                   ? 'ring-2 ring-[var(--accent)]'
@@ -309,8 +336,8 @@ export function MediaPosterGrid({
 
               {/* Friend Ratings Footer */}
               <div
-                className={`grid grid-cols-4 gap-1 border-t border-[var(--border-divider)] bg-[var(--bg-surface)] ${
-                  density === 'compact' ? 'p-1.5' : 'p-2'
+                className={`grid grid-cols-2 gap-1 border-t border-[var(--border-divider)] bg-[var(--bg-surface)] sm:grid-cols-4 ${
+                  density === 'compact' ? 'p-1.5' : 'p-1.5 sm:p-2'
                 }`}
               >
                 {users.map((user) => {
@@ -502,7 +529,25 @@ export function MediaPosterGrid({
                       <div
                         key={part.id}
                         id={`row-${part.id}`}
-                        className={`flex flex-wrap items-center justify-between gap-3 py-2.5 ${
+                        onMouseEnter={(e) => {
+                          if (openCell) return;
+                          const rect = e.currentTarget.getBoundingClientRect();
+                          onPreviewEnter?.(part.id, {
+                            mode: 'row',
+                            rect: {
+                              left: rect.left,
+                              right: rect.right,
+                              top: rect.top,
+                              bottom: rect.bottom,
+                              width: rect.width,
+                              height: rect.height,
+                            },
+                            pointerX: e.clientX,
+                          });
+                        }}
+                        onMouseMove={(e) => onPreviewMove?.(e.clientX)}
+                        onMouseLeave={() => onPreviewLeave?.()}
+                        className={`flex flex-col gap-2.5 py-2.5 sm:flex-row sm:flex-wrap sm:items-center sm:justify-between sm:gap-3 ${
                           highlightedItemId === part.id
                             ? 'rounded-lg bg-[var(--accent-highlight)] px-2'
                             : ''
@@ -525,7 +570,6 @@ export function MediaPosterGrid({
                             posterUrl={part.posterUrl}
                             theme={part.posterTheme}
                             size="xs"
-                            enableHoverPreview
                           />
                           <div className="min-w-0">
                             <div className="flex flex-wrap items-baseline gap-x-2">
