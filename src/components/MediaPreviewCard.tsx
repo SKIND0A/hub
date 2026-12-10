@@ -23,6 +23,7 @@ import {
   isSafeLink,
   pluralizeParts,
 } from '../utils/mediaHelpers';
+import { formatSagaHeading } from '../utils/saga';
 
 const CATEGORY_SINGULAR: Record<MediaCategory, string> = {
   MOVIE: 'Фильм',
@@ -268,25 +269,36 @@ export function MediaPreviewCard({
             </div>
 
             <div className="min-w-0 flex-1 pt-0.5">
-              <div className="flex flex-wrap items-center gap-1.5 text-xs text-[var(--text-muted)]">
-                <span>{item.isGroup ? 'Сага' : categoryLabel}</span>
-                {item.isGroup && (
+              {(() => {
+                const sagaHeading = item.isGroup
+                  ? formatSagaHeading(item.category, item.title)
+                  : null;
+                return (
                   <>
-                    <span aria-hidden="true">·</span>
-                    <span className="font-mono-num">{pluralizeParts(item.parts.length)}</span>
-                  </>
-                )}
-                {displayYear && (
-                  <>
-                    <span aria-hidden="true">·</span>
-                    <span className="font-mono-num">{displayYear}</span>
-                  </>
-                )}
-              </div>
+                    <div className="flex flex-wrap items-center gap-1.5 text-xs text-[var(--text-muted)]">
+                      <span className={item.isGroup ? 'font-semibold text-[var(--accent-text)]' : ''}>
+                        {sagaHeading ? sagaHeading.eyebrow : categoryLabel}
+                      </span>
+                      {item.isGroup && (
+                        <>
+                          <span aria-hidden="true">·</span>
+                          <span className="font-mono-num">{pluralizeParts(item.parts.length)}</span>
+                        </>
+                      )}
+                      {displayYear && (
+                        <>
+                          <span aria-hidden="true">·</span>
+                          <span className="font-mono-num">{displayYear}</span>
+                        </>
+                      )}
+                    </div>
 
-              <h3 className="mt-1 text-base font-extrabold leading-snug text-[var(--text-primary)] [text-wrap:balance]">
-                {item.title}
-              </h3>
+                    <h3 className="mt-1 text-base font-extrabold leading-snug text-[var(--text-primary)] [text-wrap:balance]">
+                      {sagaHeading ? sagaHeading.titleText : item.title}
+                    </h3>
+                  </>
+                );
+              })()}
 
               {item.originalTitle && (
                 <p className="mt-0.5 truncate text-xs text-[var(--text-muted)]">

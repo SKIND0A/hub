@@ -27,6 +27,7 @@ import {
   isSafeLink,
   pluralizeParts,
 } from '../utils/mediaHelpers';
+import { formatSagaHeading } from '../utils/saga';
 
 export type SortMode =
   | 'default'
@@ -160,7 +161,9 @@ export function MediaTable({
       userId,
       anchorRect: {
         left: rect.left,
+        right: rect.right,
         top: rect.top,
+        bottom: rect.bottom,
         width: rect.width,
         height: rect.height,
       },
@@ -276,6 +279,15 @@ export function MediaTable({
             currentComment={comment}
             userName={user.displayName}
             userNameColor={user.nameColor}
+            userIconType={user.iconType}
+            userAccentColor={user.accentColor}
+            userAvatarUrl={user.avatarUrl}
+            itemContext={{
+              title: item.title,
+              releaseYear: item.releaseYear,
+              posterUrl: item.posterUrl,
+              posterTheme: item.posterTheme,
+            }}
             anchorRect={openCell.anchorRect}
             onSave={(nextScore, nextComment, closeAfter = true) => {
               onRate(item.id, user.id, nextScore, nextComment);
@@ -456,6 +468,15 @@ export function MediaTable({
               currentComment={comment}
               userName={user.displayName}
               userNameColor={user.nameColor}
+              userIconType={user.iconType}
+              userAccentColor={user.accentColor}
+              userAvatarUrl={user.avatarUrl}
+              itemContext={{
+                title: item.title,
+                releaseYear: item.releaseYear,
+                posterUrl: item.posterUrl,
+                posterTheme: item.posterTheme,
+              }}
               anchorRect={openCell.anchorRect}
               onSave={(nextScore, nextComment, closeAfter = true) => {
                 onRate(item.id, user.id, nextScore, nextComment);
@@ -544,13 +565,24 @@ export function MediaTable({
                   <div className="flex items-start justify-between gap-2">
                     <div className="min-w-0">
                       {item.isGroup ? (
-                        <button
-                          type="button"
-                          onClick={() => onToggleSaga(item.id)}
-                          className="text-left text-[15px] font-bold leading-snug text-[var(--text-primary)]"
-                        >
-                          {item.title}
-                        </button>
+                        (() => {
+                          const sagaHeading = formatSagaHeading(item.category, item.title);
+                          return (
+                            <button
+                              type="button"
+                              onClick={() => onToggleSaga(item.id)}
+                              className="block text-left"
+                            >
+                              <span className="mb-0.5 inline-flex items-center gap-1 text-[11px] font-semibold text-[var(--accent-text)]">
+                                <Layers className="h-3 w-3 shrink-0" />
+                                {sagaHeading.eyebrow}
+                              </span>
+                              <span className="block text-[15px] font-bold leading-snug text-[var(--text-primary)]">
+                                {sagaHeading.titleText}
+                              </span>
+                            </button>
+                          );
+                        })()
                       ) : isSafeLink(item.externalUrl) ? (
                         <a
                           href={item.externalUrl}
@@ -621,7 +653,7 @@ export function MediaTable({
                         href={watchUrl}
                         target="_blank"
                         rel="noopener noreferrer"
-                        className="kh-btn-accent inline-flex h-9 items-center gap-1.5 px-3 text-xs font-semibold whitespace-nowrap"
+                        className="kh-btn-primary inline-flex h-9 items-center gap-1.5 px-3.5 text-xs font-bold shadow-sm whitespace-nowrap active:scale-95"
                       >
                         <Play className="h-3.5 w-3.5 fill-current" />
                         Смотреть
@@ -798,7 +830,7 @@ export function MediaTable({
                                   href={partWatchUrl}
                                   target="_blank"
                                   rel="noopener noreferrer"
-                                  className="kh-btn-accent inline-flex h-8 items-center gap-1 px-2.5 text-[11px] font-semibold"
+                                  className="kh-btn-primary inline-flex h-8 items-center gap-1 px-3 text-[11px] font-bold shadow-sm active:scale-95"
                                 >
                                   <Play className="h-3 w-3 fill-current" />
                                   Смотреть
@@ -843,11 +875,11 @@ export function MediaTable({
             rel="noopener noreferrer"
             title={`Смотреть «${item.title}» на kinokino.vip`}
             aria-label={`Смотреть ${item.title}`}
-            className={`inline-flex items-center justify-center rounded-lg border border-[var(--accent-border)] bg-[var(--accent-soft)] text-[var(--accent-text)] transition hover:border-transparent hover:bg-[var(--accent)] hover:text-[var(--accent-fg)] ${
+            className={`kh-btn-primary inline-flex items-center justify-center rounded-xl shadow-sm transition hover:scale-105 active:scale-95 ${
               smallBtn ? 'h-8 w-8' : 'h-9 w-9'
             }`}
           >
-            <Play className="h-3.5 w-3.5 translate-x-[1px] fill-current" />
+            <Play className="h-3.5 w-3.5 translate-x-[0.5px] fill-current" />
           </a>
         ) : (
           <span
@@ -993,26 +1025,34 @@ export function MediaTable({
                           </button>
 
                           <div className="min-w-0">
-                            <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
-                              <button
-                                type="button"
-                                onClick={() => onToggleSaga(item.id)}
-                                className={`text-left font-bold text-[var(--text-primary)] transition hover:text-[var(--accent-text)] ${
-                                  compactLayout ? 'text-sm' : 'text-[15px]'
-                                }`}
-                              >
-                                {item.title}
-                              </button>
-                              <span className="inline-flex items-center gap-1 font-mono-num text-[11px] font-medium text-[var(--accent-text)]">
-                                <Layers className="h-3 w-3" />
-                                {pluralizeParts(item.parts.length)}
-                              </span>
-                              {sagaYear && (
-                                <span className="font-mono-num text-xs text-[var(--text-muted)]">
-                                  {sagaYear}
-                                </span>
-                              )}
-                            </div>
+                            {(() => {
+                              const sagaHeading = formatSagaHeading(item.category, item.title);
+                              return (
+                                <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
+                                  <button
+                                    type="button"
+                                    onClick={() => onToggleSaga(item.id)}
+                                    className={`text-left font-bold text-[var(--text-primary)] transition hover:text-[var(--accent-text)] ${
+                                      compactLayout ? 'text-sm' : 'text-[15px]'
+                                    }`}
+                                  >
+                                    <span className="mr-1.5 font-semibold text-[var(--accent-text)]">
+                                      {sagaHeading.eyebrow}
+                                    </span>
+                                    <span>{sagaHeading.titleText}</span>
+                                  </button>
+                                  <span className="inline-flex items-center gap-1 font-mono-num text-[11px] font-medium text-[var(--text-muted)]">
+                                    <Layers className="h-3 w-3 text-[var(--accent-text)]" />
+                                    {pluralizeParts(item.parts.length)}
+                                  </span>
+                                  {sagaYear && (
+                                    <span className="font-mono-num text-xs text-[var(--text-muted)]">
+                                      {sagaYear}
+                                    </span>
+                                  )}
+                                </div>
+                              );
+                            })()}
 
                             {item.genreList.length > 0 && (
                               <div className="mt-1 flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-[11px] text-[var(--text-muted)]">

@@ -485,6 +485,51 @@
   animation: kh-preview-swap 200ms cubic-bezier(0.16, 1, 0.3, 1) both;
 }
 
+@keyframes kh-expand-right {
+  from {
+    opacity: 0;
+    transform: translateX(-22px) scale(0.96);
+  }
+  to {
+    opacity: 1;
+    transform: translateX(0) scale(1);
+  }
+}
+
+.kh-expand-right {
+  animation: kh-expand-right 280ms cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+@keyframes kh-score-slide-right {
+  from {
+    opacity: 0;
+    transform: translateX(-14px) scale(0.97);
+  }
+  to {
+    opacity: 1;
+    transform: translateX(0) scale(1);
+  }
+}
+
+@keyframes kh-score-slide-left {
+  from {
+    opacity: 0;
+    transform: translateX(14px) scale(0.97);
+  }
+  to {
+    opacity: 1;
+    transform: translateX(0) scale(1);
+  }
+}
+
+.kh-score-slide-right {
+  animation: kh-score-slide-right 220ms cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+.kh-score-slide-left {
+  animation: kh-score-slide-left 220ms cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
 .no-scrollbar {
   -ms-overflow-style: none;
   scrollbar-width: none;
